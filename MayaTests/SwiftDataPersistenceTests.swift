@@ -11,15 +11,14 @@ final class SwiftDataPersistenceTests: XCTestCase {
         let context = container.mainContext
 
         let conv = Conversation(title: "Météo Paris")
+        context.insert(conv)
         let t1 = Date(timeIntervalSince1970: 1000)
         let t2 = Date(timeIntervalSince1970: 1005)
 
         let m1 = Message(role: .user, content: "Quel temps fait-il ?", createdAt: t1, imageData: Data([1, 2, 3]), conversation: conv)
         let m2 = Message(role: .assistant, content: "Il fait beau !", createdAt: t2, conversation: conv)
-        conv.messages.append(m1)
-        conv.messages.append(m2)
-
-        context.insert(conv)
+        context.insert(m1)
+        context.insert(m2)
         try context.save()
 
         let fetched = try context.fetch(FetchDescriptor<Conversation>())

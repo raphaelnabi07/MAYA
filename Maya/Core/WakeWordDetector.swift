@@ -39,7 +39,7 @@ enum WakeWordDetector {
         guard !trimmed.isEmpty else { return nil }
 
         // Tokenize preserving UTF-16/String ranges so we can slice the original text cleanly.
-        let pattern = #"[\p{L}\p{N}']+"#
+        let pattern = #"[\p{L}\p{N}'’]+"#
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
         let nsString = trimmed as NSString
         let matches = regex.matches(in: trimmed, range: NSRange(location: 0, length: nsString.length))

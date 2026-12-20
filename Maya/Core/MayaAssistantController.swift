@@ -665,9 +665,11 @@ final class MayaAssistantController: ObservableObject {
             imageData: imageData,
             conversation: conversation
         )
-        conversation.messages.append(message)
-        conversation.updatedAt = Date()
         modelContext?.insert(message)
+        if !conversation.messages.contains(where: { $0.id == message.id }) {
+            conversation.messages.append(message)
+        }
+        conversation.updatedAt = Date()
         try? modelContext?.save()
     }
 
