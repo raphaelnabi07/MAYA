@@ -25,8 +25,7 @@ targets:
       - path: Maya
         excludes:
           - "**/.DS_Store"
-    info:
-      path: Maya/Resources/Info.plist
+          - "Resources/Info.plist"
     settings:
       base:
         PRODUCT_NAME: Maya

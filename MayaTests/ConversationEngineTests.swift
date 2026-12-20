@@ -3,7 +3,6 @@ import SwiftData
 import XCTest
 @testable import Maya
 
-@MainActor
 final class ConversationEngineTests: XCTestCase {
     private var suiteName: String!
     private var defaults: UserDefaults!
@@ -20,7 +19,8 @@ final class ConversationEngineTests: XCTestCase {
     private var container: ModelContainer!
     private var controller: MayaAssistantController!
 
-    override func setUp() async throws {
+    @MainActor
+    private func setUpHarness() throws {
         suiteName = "maya.tests.\(UUID().uuidString)"
         defaults = UserDefaults(suiteName: suiteName)!
         settings = AppSettings(defaults: defaults)
@@ -62,12 +62,18 @@ final class ConversationEngineTests: XCTestCase {
         controller.attachModelContext(container.mainContext)
     }
 
-    override func tearDown() async throws {
-        controller.deactivateCompletely()
-        defaults.removePersistentDomain(forName: suiteName)
+    @MainActor
+    private func tearDownHarness() {
+        controller?.deactivateCompletely()
+        if let suiteName {
+            defaults?.removePersistentDomain(forName: suiteName)
+        }
     }
 
+    @MainActor
     func testWakeWordAloneGreetsUserThenFollowsUpAndStopsOnCestTout() async throws {
+        try setUpHarness()
+        defer { tearDownHarness() }
         ai.nextReply = "Il est 14 heures."
 
         await controller.activateStandby()
@@ -96,7 +102,10 @@ final class ConversationEngineTests: XCTestCase {
         XCTAssertNil(controller.activeConversation)
     }
 
+    @MainActor
     func testWakeWordWithInlineRequestSkipsGreetingAndAIQuestionSkipsTuVeuxRepondre() async throws {
+        try setUpHarness()
+        defer { tearDownHarness() }
         ai.nextReply = "Il fait 18 degrés à Lyon. Tu veux la météo de demain ?"
 
         await controller.activateStandby()
@@ -109,7 +118,10 @@ final class ConversationEngineTests: XCTestCase {
         XCTAssertEqual(ai.receivedHistories.first?.first?.text, "quel temps fait-il à Lyon")
     }
 
+    @MainActor
     func testInactivityTimeoutClosesConversationSilently() async throws {
+        try setUpHarness()
+        defer { tearDownHarness() }
         await controller.activateStandby()
         speech.emitTranscript("Maya", isFinal: true)
         try await waitUntil { self.controller.phase == .listeningCommand }
@@ -123,7 +135,10 @@ final class ConversationEngineTests: XCTestCase {
         XCTAssertNil(controller.activeConversation)
     }
 
+    @MainActor
     func testStaleSessionCallbackIsIgnored() async throws {
+        try setUpHarness()
+        defer { tearDownHarness() }
         await controller.activateStandby()
         let staleSessionID = UUID()
 
@@ -134,7 +149,10 @@ final class ConversationEngineTests: XCTestCase {
         XCTAssertTrue(tts.spokenTexts.isEmpty)
     }
 
+    @MainActor
     func testGalleryPhotoCommandReadsLatestPhotoAndSendsToAI() async throws {
+        try setUpHarness()
+        defer { tearDownHarness() }
         let sampleJPEG = Data([0xFF, 0xD8, 0x01, 0x02])
         photos.jpegToReturn = sampleJPEG
         ai.nextReply = "C'est un chat roux sur un canapé."
@@ -152,7 +170,10 @@ final class ConversationEngineTests: XCTestCase {
         XCTAssertTrue(conversations[0].hasPhotos)
     }
 
+    @MainActor
     func testLiveCameraCommandRespectsPhotoSourceSetting() async throws {
+        try setUpHarness()
+        defer { tearDownHarness() }
         let phoneJPEG = Data([0xAA, 0xBB])
         let glassesJPEG = Data([0xCC, 0xDD])
         camera.jpegToReturn = phoneJPEG
@@ -176,7 +197,10 @@ final class ConversationEngineTests: XCTestCase {
         XCTAssertEqual(ai.receivedHistories.last?.last?.imageJPEGData, glassesJPEG)
     }
 
+    @MainActor
     func testHardwareTempleTapStartsAndCutsConversationImmediately() async throws {
+        try setUpHarness()
+        defer { tearDownHarness() }
         await controller.activateStandby()
         XCTAssertEqual(controller.phase, .standby)
 
@@ -191,7 +215,10 @@ final class ConversationEngineTests: XCTestCase {
         XCTAssertTrue(tts.stopCount >= 1)
     }
 
+    @MainActor
     func testDeactivateCompletelyCutsAudioSessionAndStandby() async throws {
+        try setUpHarness()
+        defer { tearDownHarness() }
         await controller.activateStandby()
         XCTAssertTrue(controller.isStandbyEnabled)
 
@@ -206,6 +233,7 @@ final class ConversationEngineTests: XCTestCase {
 
     // MARK: - Polling helper for async @MainActor state transitions
 
+    @MainActor
     private func waitUntil(
         timeout: TimeInterval = 2.0,
         condition: @escaping @MainActor () -> Bool
