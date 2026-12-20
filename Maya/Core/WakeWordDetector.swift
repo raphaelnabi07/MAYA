@@ -70,10 +70,12 @@ enum WakeWordDetector {
     }
 
     private static func cleanRemainingPrompt(_ raw: String) -> String {
-        let trimSet = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ",.:;!?-–—\"'«»"))
-        var result = raw.trimmingCharacters(in: trimSet)
-        // Strip leading punctuation-separated fillers like ", " already handled; keep actual speech intact.
-        result = result.trimmingCharacters(in: .whitespacesAndNewlines)
-        return result
+        let leadingTrimSet = CharacterSet.whitespacesAndNewlines
+            .union(CharacterSet(charactersIn: ",.:;!?-–—\"'«»"))
+        var result = raw
+        while let first = result.unicodeScalars.first, leadingTrimSet.contains(first) {
+            result.unicodeScalars.removeFirst()
+        }
+        return result.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
