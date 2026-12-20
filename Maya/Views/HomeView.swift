@@ -104,150 +104,171 @@ struct HomeView: View {
     // MARK: - Main Assistant Card (Status + Transcript + Mic + Standby Toggle)
 
     private var assistantControlCard: some View {
-        VStack(spacing: 16) {
-            // Phase Indicator
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(statusDotColor)
-                    .frame(width: 10, height: 10)
-                    .shadow(color: statusDotColor.opacity(0.8), radius: 6)
+        let borderColor: Color = controller.phase.isConversationActive
+            ? Color.mayaCyan.opacity(0.75)
+            : Color.mayaCardBorder
 
-                Text(controller.phase.statusTitle)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white)
-
-                Spacer()
-
-                if controller.phase == .thinking || controller.phase == .capturingPhoto {
-                    ProgressView()
-                        .tint(Color.mayaCyan)
-                        .scaleEffect(0.85)
-                }
-            }
-
-            // Live Transcript Box
-            VStack(alignment: .leading, spacing: 4) {
-                Text(controller.phase == .speaking ? "Réponse de Maya" : "Transcription en direct")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .textCase(.uppercase)
-
-                ScrollView {
-                    Text(
-                        controller.liveTranscript.isEmpty
-                            ? placeholderTranscript
-                            : controller.liveTranscript
-                    )
-                    .font(.body)
-                    .foregroundStyle(controller.liveTranscript.isEmpty ? .secondary : .white)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .frame(minHeight: 46, maxHeight: 74)
-            }
-            .padding(12)
-            .background(Color.mayaBackground.opacity(0.75), in: RoundedRectangle(cornerRadius: 12))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12)
-                    .stroke(Color.mayaCardBorder.opacity(0.9), lineWidth: 1)
-            )
-
-            // Big Mic Button + Standby ON/OFF Toggle
-            HStack(spacing: 20) {
-                Button {
-                    controller.toggleStandby()
-                } label: {
-                    VStack(spacing: 4) {
-                        Image(systemName: controller.isStandbyEnabled ? "ear.badge.waveform" : "ear")
-                            .font(.title3)
-                        Text(controller.isStandbyEnabled ? "Veille ON" : "Veille OFF")
-                            .font(.caption.weight(.bold))
-                    }
-                    .frame(width: 96, height: 64)
-                    .foregroundStyle(controller.isStandbyEnabled ? Color.mayaBackground : .white)
-                    .background(
-                        controller.isStandbyEnabled ? Color.mayaCyan : Color.mayaBackground,
-                        in: RoundedRectangle(cornerRadius: 16)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 16)
-                            .stroke(
-                                controller.isStandbyEnabled ? Color.mayaCyan : Color.mayaCardBorder,
-                                lineWidth: 1.5
-                            )
-                    )
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(controller.isStandbyEnabled ? "Désactiver la veille" : "Activer la veille")
-
-                Spacer()
-
-                // Big Mic / Cut Conversation Button
-                Button {
-                    controller.toggleConversationFromTrigger()
-                } label: {
-                    ZStack {
-                        if controller.phase.isConversationActive || controller.phase == .standby {
-                            Circle()
-                                .stroke(micAccentColor.opacity(0.35), lineWidth: 3)
-                                .frame(width: 88, height: 88)
-                                .scaleEffect(pulseScale)
-                                .onAppear {
-                                    withAnimation(.easeInOut(duration: 1.3).repeatForever(autoreverses: true)) {
-                                        pulseScale = 1.12
-                                    }
-                                }
-                                .onDisappear {
-                                    pulseScale = 1.0
-                                }
-                        }
-
-                        Circle()
-                            .fill(
-                                LinearGradient(
-                                    colors: controller.phase.isConversationActive
-                                        ? [Color.red.opacity(0.95), Color.orange.opacity(0.85)]
-                                        : [Color.mayaCyan, Color(red: 0.0, green: 0.56, blue: 0.78)],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            )
-                            .frame(width: 74, height: 74)
-                            .shadow(color: micAccentColor.opacity(0.45), radius: 14, y: 4)
-
-                        Image(systemName: controller.phase.isConversationActive ? "stop.fill" : "mic.fill")
-                            .font(.system(size: 28, weight: .bold))
-                            .foregroundStyle(controller.phase.isConversationActive ? .white : Color.mayaBackground)
-                    }
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(
-                    controller.phase.isConversationActive
-                        ? "Couper la conversation"
-                        : "Démarrer une conversation"
-                )
-
-                Spacer()
-
-                VStack(alignment: .trailing, spacing: 4) {
-                    Text(controller.settings.aiProvider == .gemini ? "Gemini" : "Claude")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(Color.mayaCyan)
-                    Text(controller.settings.photoSource == .metaGlasses ? "Cam. Lunettes" : "Cam. iPhone")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(width: 96, alignment: .trailing)
-            }
+        return VStack(spacing: 16) {
+            phaseHeaderView
+            liveTranscriptBox
+            controlsRowView
         }
         .padding(16)
         .background(Color.mayaCard, in: RoundedRectangle(cornerRadius: 20))
         .overlay(
             RoundedRectangle(cornerRadius: 20)
-                .stroke(
-                    controller.phase.isConversationActive ? Color.mayaCyan.opacity(0.75) : Color.mayaCardBorder,
-                    lineWidth: 1.2
-                )
+                .stroke(borderColor, lineWidth: 1.2)
         )
+    }
+
+    private var phaseHeaderView: some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(statusDotColor)
+                .frame(width: 10, height: 10)
+                .shadow(color: statusDotColor.opacity(0.8), radius: 6)
+
+            Text(controller.phase.statusTitle)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white)
+
+            Spacer()
+
+            if controller.phase == .thinking || controller.phase == .capturingPhoto {
+                ProgressView()
+                    .tint(Color.mayaCyan)
+                    .scaleEffect(0.85)
+            }
+        }
+    }
+
+    private var liveTranscriptBox: some View {
+        let isEmpty = controller.liveTranscript.isEmpty
+        let headerTitle = controller.phase == .speaking ? "Réponse de Maya" : "Transcription en direct"
+        let displayText = isEmpty ? placeholderTranscript : controller.liveTranscript
+
+        return VStack(alignment: .leading, spacing: 4) {
+            Text(headerTitle)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .textCase(.uppercase)
+
+            ScrollView {
+                Text(displayText)
+                    .font(.body)
+                    .foregroundStyle(isEmpty ? Color.secondary : Color.white)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(minHeight: 46, maxHeight: 74)
+        }
+        .padding(12)
+        .background(Color.mayaBackground.opacity(0.75), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(Color.mayaCardBorder.opacity(0.9), lineWidth: 1)
+        )
+    }
+
+    private var controlsRowView: some View {
+        HStack(spacing: 20) {
+            standbyToggleButton
+            Spacer()
+            bigMicButton
+            Spacer()
+            providerSummaryView
+        }
+    }
+
+    private var standbyToggleButton: some View {
+        let isOn = controller.isStandbyEnabled
+        let iconName = isOn ? "ear.badge.waveform" : "ear"
+        let title = isOn ? "Veille ON" : "Veille OFF"
+        let fgColor: Color = isOn ? Color.mayaBackground : .white
+        let bgColor: Color = isOn ? Color.mayaCyan : Color.mayaBackground
+        let borderColor: Color = isOn ? Color.mayaCyan : Color.mayaCardBorder
+
+        return Button {
+            controller.toggleStandby()
+        } label: {
+            VStack(spacing: 4) {
+                Image(systemName: iconName)
+                    .font(.title3)
+                Text(title)
+                    .font(.caption.weight(.bold))
+            }
+            .frame(width: 96, height: 64)
+            .foregroundStyle(fgColor)
+            .background(bgColor, in: RoundedRectangle(cornerRadius: 16))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16)
+                    .stroke(borderColor, lineWidth: 1.5)
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(isOn ? "Désactiver la veille" : "Activer la veille")
+    }
+
+    private var bigMicButton: some View {
+        let isActive = controller.phase.isConversationActive
+        let shouldPulse = isActive || controller.phase == .standby
+        let gradientColors: [Color] = isActive
+            ? [Color.red.opacity(0.95), Color.orange.opacity(0.85)]
+            : [Color.mayaCyan, Color(red: 0.0, green: 0.56, blue: 0.78)]
+        let iconName = isActive ? "stop.fill" : "mic.fill"
+        let iconColor: Color = isActive ? .white : Color.mayaBackground
+
+        return Button {
+            controller.toggleConversationFromTrigger()
+        } label: {
+            ZStack {
+                if shouldPulse {
+                    Circle()
+                        .stroke(micAccentColor.opacity(0.35), lineWidth: 3)
+                        .frame(width: 88, height: 88)
+                        .scaleEffect(pulseScale)
+                        .onAppear {
+                            withAnimation(.easeInOut(duration: 1.3).repeatForever(autoreverses: true)) {
+                                pulseScale = 1.12
+                            }
+                        }
+                        .onDisappear {
+                            pulseScale = 1.0
+                        }
+                }
+
+                Circle()
+                    .fill(
+                        LinearGradient(
+                            colors: gradientColors,
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .frame(width: 74, height: 74)
+                    .shadow(color: micAccentColor.opacity(0.45), radius: 14, y: 4)
+
+                Image(systemName: iconName)
+                    .font(.system(size: 28, weight: .bold))
+                    .foregroundStyle(iconColor)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(isActive ? "Couper la conversation" : "Démarrer une conversation")
+    }
+
+    private var providerSummaryView: some View {
+        let providerName = controller.settings.aiProvider == .gemini ? "Gemini" : "Claude"
+        let cameraLabel = controller.settings.photoSource == .metaGlasses ? "Cam. Lunettes" : "Cam. iPhone"
+
+        return VStack(alignment: .trailing, spacing: 4) {
+            Text(providerName)
+                .font(.caption.weight(.bold))
+                .foregroundStyle(Color.mayaCyan)
+            Text(cameraLabel)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+        .frame(width: 96, alignment: .trailing)
     }
 
     // MARK: - Conversation History List
