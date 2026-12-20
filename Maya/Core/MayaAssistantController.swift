@@ -51,7 +51,7 @@ final class MayaAssistantController: ObservableObject {
     private var activeFlowTask: Task<Void, Never>?
 
     init(
-        settings: AppSettings = AppSettings(),
+        settings: AppSettings? = nil,
         keychain: KeychainStoring = KeychainService.shared,
         audioSession: AudioSessionManaging? = nil,
         remoteCommands: RemoteCommandManaging? = nil,
@@ -65,7 +65,7 @@ final class MayaAssistantController: ObservableObject {
         inactivityTimeout: TimeInterval = 10.0,
         standbyRolloverInterval: TimeInterval = 50.0
     ) {
-        self.settings = settings
+        self.settings = settings ?? AppSettings()
         self.keychain = keychain
         self.audioSession = audioSession ?? AudioSessionManager()
         self.remoteCommands = remoteCommands ?? RemoteCommandManager()
