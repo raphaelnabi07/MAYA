@@ -1,0 +1,100 @@
+name: Build & Test Maya iOS
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: "Variante XcodeGen à compiler"
+        required: true
+        default: "standard"
+        type: choice
+        options:
+          - standard
+          - glasses
+
+jobs:
+  build-and-test:
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select latest available Xcode
+        run: |
+          xcodebuild -version
+          xcrun simctl list runtimes
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Generate Xcode project
+        run: |
+          SPEC="project.yml"
+          if [ "${{ github.event.inputs.variant }}" = "glasses" ]; then
+            SPEC="project-glasses.yml"
+          fi
+          echo "Generating Xcode project from $SPEC"
+          xcodegen generate --spec "$SPEC"
+          ls -la
+
+      - name: Run Unit Tests (MayaTests on iOS Simulator)
+        run: |
+          set -o pipefail
+          SIM_ID=$(xcrun simctl list devices available -j | python3 -c "
+          import json, sys
+          data = json.load(sys.stdin)['devices']
+          for runtime in sorted(data.keys(), reverse=True):
+              if 'iOS' in runtime:
+                  for dev in data[runtime]:
+                      if dev.get('isAvailable') and 'iPhone' in dev.get('name', ''):
+                          print(dev['udid'])
+                          sys.exit(0)
+          sys.exit(1)
+          ")
+          echo "Using iOS Simulator UDID: $SIM_ID"
+          xcodebuild test \
+            -project Maya.xcodeproj \
+            -scheme Maya \
+            -destination "id=$SIM_ID" \
+            -derivedDataPath build-tests \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO
+
+      - name: Build unsigned Release iphoneos app
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project Maya.xcodeproj \
+            -scheme Maya \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Package Maya.ipa
+        run: |
+          APP_PATH="build/Build/Products/Release-iphoneos/Maya.app"
+          test -d "$APP_PATH"
+          rm -rf Payload Maya.ipa
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/Maya.app
+          zip -qr Maya.ipa Payload
+          ls -lh Maya.ipa
+
+      - name: Upload Maya.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Maya-ipa
+          path: Maya.ipa
+          retention-days: 30
