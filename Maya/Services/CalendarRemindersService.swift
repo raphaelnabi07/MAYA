@@ -173,7 +173,7 @@ final class CalendarRemindersService: CalendarRemindersProviding {
 
     // MARK: - Flexible Date Parser (for LLM tool arguments)
 
-    static func parseFlexibleDate(_ raw: String) -> Date? {
+    nonisolated static func parseFlexibleDate(_ raw: String) -> Date? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
 
