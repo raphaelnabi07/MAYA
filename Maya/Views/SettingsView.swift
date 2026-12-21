@@ -5,9 +5,7 @@ struct SettingsView: View {
     @ObservedObject var controller: MayaAssistantController
     @ObservedObject var settings: AppSettings
 
-    @State private var geminiKeyInput: String = ""
     @State private var vertexKeyInput: String = ""
-    @State private var claudeKeyInput: String = ""
     @State private var elevenLabsKeyInput: String = ""
     @State private var savedBanner: String?
 
@@ -26,7 +24,7 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 profileSection
-                aiProviderSection
+                aiModelSection
                 apiKeysSection
                 photoAndGlassesSection
                 voiceSection
@@ -65,104 +63,41 @@ struct SettingsView: View {
         .listRowBackground(Color.mayaCard)
     }
 
-    private var aiProviderSection: some View {
+    private var aiModelSection: some View {
         Section {
-            Picker("Fournisseur IA", selection: $settings.aiProvider) {
-                ForEach(AIProvider.allCases) { provider in
-                    Text(provider.displayName).tag(provider)
+            Picker("Modèle Gemini (Vertex AI)", selection: $settings.vertexModel) {
+                ForEach(VertexModelPreset.presets) { preset in
+                    Text(preset.label).tag(preset.id)
+                }
+                if !VertexModelPreset.presets.contains(where: { $0.id == settings.vertexModel }) {
+                    Text("Personnalisé : \(settings.vertexModel)").tag(settings.vertexModel)
                 }
             }
 
-            switch settings.aiProvider {
-            case .gemini:
-                Picker("Modèle Gemini rapide", selection: $settings.geminiModel) {
-                    ForEach(GeminiModelPreset.presets) { preset in
-                        Text(preset.label).tag(preset.id)
-                    }
-                    if !GeminiModelPreset.presets.contains(where: { $0.id == settings.geminiModel }) {
-                        Text("Personnalisé : \(settings.geminiModel)").tag(settings.geminiModel)
-                    }
-                }
+            TextField("Nom exact du modèle Vertex AI", text: $settings.vertexModel)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .font(.callout.monospaced())
 
-                TextField("Nom exact du modèle Gemini", text: $settings.geminiModel)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .font(.callout.monospaced())
+            Toggle("Repli auto sur quota atteint (429)", isOn: $settings.vertexFallbackEnabled)
+                .tint(Color.mayaCyan)
 
-                Toggle("Repli auto sur quota atteint (429)", isOn: $settings.geminiFallbackEnabled)
-                    .tint(Color.mayaCyan)
-
-                if settings.geminiFallbackEnabled {
-                    TextField("Modèle de secours (ex. gemini-2.5-flash-lite)", text: $settings.geminiFallbackModel)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .font(.callout.monospaced())
-                }
-
-            case .vertexAI:
-                Picker("Modèle Vertex AI", selection: $settings.vertexModel) {
-                    ForEach(VertexModelPreset.presets) { preset in
-                        Text(preset.label).tag(preset.id)
-                    }
-                    if !VertexModelPreset.presets.contains(where: { $0.id == settings.vertexModel }) {
-                        Text("Personnalisé : \(settings.vertexModel)").tag(settings.vertexModel)
-                    }
-                }
-
-                TextField("Nom exact du modèle Vertex AI", text: $settings.vertexModel)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .font(.callout.monospaced())
-
-                Toggle("Repli auto sur quota atteint (429)", isOn: $settings.vertexFallbackEnabled)
-                    .tint(Color.mayaCyan)
-
-                if settings.vertexFallbackEnabled {
-                    TextField("Modèle de secours (ex. gemini-2.5-flash)", text: $settings.vertexFallbackModel)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .font(.callout.monospaced())
-                }
-
-            case .claude:
-                Picker("Modèle Claude", selection: $settings.claudeModel) {
-                    ForEach(ClaudeModelPreset.presets) { preset in
-                        Text(preset.label).tag(preset.id)
-                    }
-                    if !ClaudeModelPreset.presets.contains(where: { $0.id == settings.claudeModel }) {
-                        Text("Personnalisé : \(settings.claudeModel)").tag(settings.claudeModel)
-                    }
-                }
-
-                TextField("Nom exact du modèle Claude", text: $settings.claudeModel)
+            if settings.vertexFallbackEnabled {
+                TextField("Modèle de secours (ex. gemini-2.5-flash)", text: $settings.vertexFallbackModel)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .font(.callout.monospaced())
             }
         } header: {
-            Text("Intelligence Artificielle")
+            Text("Intelligence Artificielle — Vertex AI")
         } footer: {
-            switch settings.aiProvider {
-            case .gemini:
-                Text("Clé Google AI Studio (Free Tier gratuit ou portefeuille prépayé Tier 1).")
-            case .vertexAI:
-                Text("Utilise directement tes crédits Google Cloud (dont les 9,11 €/mois Google AI Pro + crédit de bienvenue) sans dépôt prépayé, via une clé API Vertex AI.")
-            case .claude:
-                Text("L'API Anthropic nécessite un compte console.anthropic.com avec crédit actif.")
-            }
+            Text("Utilise directement tes crédits Google Cloud (dont les 9,11 €/mois Google AI Pro) via l'API Gemini sur Vertex AI.")
         }
         .listRowBackground(Color.mayaCard)
     }
 
     private var apiKeysSection: some View {
         Section {
-            keyRow(
-                title: "Clé API Gemini (Google AI Studio)",
-                placeholder: "AIza…",
-                text: $geminiKeyInput,
-                keychainKey: .geminiAPIKey
-            )
-
             keyRow(
                 title: "Clé API Vertex AI (Google Cloud)",
                 placeholder: "AQ.… ou AIza…",
@@ -171,14 +106,7 @@ struct SettingsView: View {
             )
 
             keyRow(
-                title: "Clé API Claude (Anthropic)",
-                placeholder: "sk-ant-…",
-                text: $claudeKeyInput,
-                keychainKey: .claudeAPIKey
-            )
-
-            keyRow(
-                title: "Clé API ElevenLabs (optionnelle)",
+                title: "Clé API ElevenLabs (voix, optionnelle)",
                 placeholder: "sk_…",
                 text: $elevenLabsKeyInput,
                 keychainKey: .elevenLabsAPIKey
@@ -192,7 +120,7 @@ struct SettingsView: View {
         } header: {
             Text("Clés API (Keychain chiffré)")
         } footer: {
-            Text("Les clés sont stockées uniquement dans le Keychain de ton iPhone et jamais dans le code source.")
+            Text("Les clés sont stockées uniquement dans le Keychain chiffré de ton iPhone et jamais dans le code source.")
         }
         .listRowBackground(Color.mayaCard)
     }
@@ -402,9 +330,7 @@ struct SettingsView: View {
     // MARK: - Actions
 
     private func loadInitialState() {
-        geminiKeyInput = controller.keychain.load(.geminiAPIKey) ?? ""
         vertexKeyInput = controller.keychain.load(.vertexAPIKey) ?? ""
-        claudeKeyInput = controller.keychain.load(.claudeAPIKey) ?? ""
         elevenLabsKeyInput = controller.keychain.load(.elevenLabsAPIKey) ?? ""
         appleVoices = SpeechSynthesisService.availableFrenchAppleVoices()
     }

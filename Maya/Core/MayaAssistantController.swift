@@ -555,25 +555,12 @@ final class MayaAssistantController: ObservableObject {
             AIChatTurn(role: msg.role, text: msg.content, imageJPEGData: msg.imageData)
         }
 
-        let apiKey: String
-        switch settings.aiProvider {
-        case .gemini:
-            apiKey = keychain.load(.geminiAPIKey) ?? ""
-        case .vertexAI:
-            apiKey = keychain.load(.vertexAPIKey) ?? ""
-        case .claude:
-            apiKey = keychain.load(.claudeAPIKey) ?? ""
-        }
+        let apiKey = keychain.load(.vertexAPIKey) ?? ""
 
         let config = AIRequestConfig(
-            provider: settings.aiProvider,
-            geminiModel: settings.geminiModel,
-            geminiFallbackEnabled: settings.geminiFallbackEnabled,
-            geminiFallbackModel: settings.geminiFallbackModel,
-            vertexModel: settings.vertexModel,
-            vertexFallbackEnabled: settings.vertexFallbackEnabled,
-            vertexFallbackModel: settings.vertexFallbackModel,
-            claudeModel: settings.claudeModel,
+            model: settings.vertexModel,
+            fallbackEnabled: settings.vertexFallbackEnabled,
+            fallbackModel: settings.vertexFallbackModel,
             apiKey: apiKey,
             userFirstName: settings.userFirstName
         )

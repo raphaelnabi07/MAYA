@@ -25,11 +25,10 @@ final class ConversationEngineTests: XCTestCase {
         defaults = UserDefaults(suiteName: suiteName)!
         settings = AppSettings(defaults: defaults)
         settings.userFirstName = "Raphaël"
-        settings.aiProvider = .gemini
         settings.photoSource = .iphoneCamera
 
         keychain = InMemoryKeychain()
-        try keychain.save("fake-gemini-key", for: .geminiAPIKey)
+        try keychain.save("fake-vertex-key", for: .vertexAPIKey)
 
         audio = MockAudioSession()
         remote = MockRemoteCommands()
@@ -370,7 +369,7 @@ private final class MockAIService: AIServiceProviding, @unchecked Sendable {
 
     func generateReply(history: [AIChatTurn], config: AIRequestConfig) async throws -> AIReplyResult {
         receivedHistories.append(history)
-        return AIReplyResult(text: nextReply, usedModel: config.geminiModel, usedFallback: false)
+        return AIReplyResult(text: nextReply, usedModel: config.model, usedFallback: false)
     }
 }
 

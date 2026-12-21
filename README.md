@@ -27,10 +27,9 @@
   - *« Dis Siri, active Maya »* : ouvre Maya et lance la veille.
   - *« Dis Siri, désactive Maya »* : coupe micro, veille et session audio **sans ouvrir l'application**.
 - **IA & Voix** :
-  - **Gemini (Google AI Studio)** par défaut (`gemini-flash-latest`), modèle configurable + **repli automatique sur erreur 429** vers un modèle de secours (`gemini-2.5-flash-lite`) pour maximiser les requêtes journalières.
-  - **Claude (Anthropic)** en option dans les Réglages.
+  - **Gemini sur Vertex AI (Google Cloud)** (`gemini-2.5-flash-lite` par défaut), modèle configurable + **repli automatique sur erreur 429** vers un modèle de secours (`gemini-2.5-flash`).
   - **Voix Apple françaises** triées par qualité (`Premium` > `Améliorée` > `Standard`), plus **ElevenLabs** optionnel (liste chargée via l'API, repli automatique sur Apple) et bouton **Tester la voix**.
-  - **Stockage sécurisé** : toutes les clés API sont chiffrées dans le **Keychain iOS** (jamais dans le dépôt).
+  - **Stockage sécurisé** : les deux clés API (Vertex AI + ElevenLabs) sont chiffrées dans le **Keychain iOS** (jamais dans le dépôt).
 
 ---
 
@@ -55,19 +54,13 @@
 
 ---
 
-## Obtenir une clé API Gemini (gratuit ou avec Google AI Pro)
+## Configurer ta clé API Vertex AI (Google Cloud — crédits Google AI Pro)
 
-### Option A — 100 % gratuit (Google AI Studio Free Tier)
-1. Va sur [Google AI Studio](https://aistudio.google.com/apikey).
-2. Connecte-toi avec ton compte Google et clique sur **Create API key**.
-3. Copie la clé (`AIza…`) et colle-la dans **Maya → Réglages → Clé API Gemini**, puis clique sur **Enregistrer**.
-4. Tu peux consulter tes limites journalières en temps réel sur `aistudio.google.com/rate-limit`. Laisse l'option **Repli auto sur quota atteint (429)** activée dans Maya pour basculer automatiquement sur `gemini-2.5-flash-lite` si le modèle principal atteint sa limite.
-
-### Option B — Utiliser tes crédits Google AI Pro **sans dépôt prépayé** via Vertex AI (recommandé)
-Ton abonnement **Google AI Pro** inclut **10 \$/mois (~9,11 €) de crédits Google Cloud** (en plus du crédit de bienvenue Google Cloud). Contrairement au portefeuille prépayé de Google AI Studio, **Vertex AI** déduit directement tes requêtes de ces crédits sans avancer 5 € :
+Ton abonnement **Google AI Pro** inclut **10 \$/mois (~9,11 €) de crédits Google Cloud** (en plus du crédit de bienvenue Google Cloud), utilisables directement sur **Vertex AI** sans dépôt prépayé :
 1. Dans [Google Cloud Console](https://console.cloud.google.com/), active l'API **Vertex AI** et crée une clé API dans **Gemini Platform → API keys**.
 2. Dans **Billing → Budgets & caps**, règle un plafond (**Spend cap**) à ex. `8 € / mois` pour garantir 0 € de dépassement.
-3. Dans **Maya → Réglages**, choisis le fournisseur **Gemini (Vertex AI — Google Cloud)** (modèle par défaut `gemini-2.5-flash-lite`) et enregistre ta clé dans **Clé API Vertex AI (Google Cloud)**.
+3. Dans **Maya → Réglages**, colle ta clé dans **Clé API Vertex AI (Google Cloud)** puis clique sur **Enregistrer**.
+4. *(Optionnel)* Si tu veux une voix ElevenLabs, colle ta clé dans **Clé API ElevenLabs (voix, optionnelle)** ; sinon Maya utilise les voix Apple françaises gratuites et illimitées.
 
 ---
 
