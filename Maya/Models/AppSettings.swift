@@ -66,6 +66,9 @@ final class AppSettings: ObservableObject {
         static let elevenLabsVoiceID = "maya.elevenLabsVoiceID"
         static let elevenLabsVoiceName = "maya.elevenLabsVoiceName"
         static let speechRate = "maya.speechRate"
+        static let webSearchEnabled = "maya.webSearchEnabled"
+        static let alarmShortcutName = "maya.alarmShortcutName"
+        static let fitbitClientID = "maya.fitbitClientID"
     }
 
     private let defaults: UserDefaults
@@ -110,6 +113,18 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(speechRate, forKey: Keys.speechRate) }
     }
 
+    @Published var webSearchEnabled: Bool {
+        didSet { defaults.set(webSearchEnabled, forKey: Keys.webSearchEnabled) }
+    }
+
+    @Published var alarmShortcutName: String {
+        didSet { defaults.set(alarmShortcutName, forKey: Keys.alarmShortcutName) }
+    }
+
+    @Published var fitbitClientID: String {
+        didSet { defaults.set(fitbitClientID, forKey: Keys.fitbitClientID) }
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         self.userFirstName = defaults.string(forKey: Keys.userFirstName) ?? ""
@@ -127,6 +142,13 @@ final class AppSettings: ObservableObject {
         self.elevenLabsVoiceName = defaults.string(forKey: Keys.elevenLabsVoiceName) ?? ""
         let storedRate = defaults.float(forKey: Keys.speechRate)
         self.speechRate = storedRate > 0 ? storedRate : 0.52
+        if defaults.object(forKey: Keys.webSearchEnabled) == nil {
+            self.webSearchEnabled = true
+        } else {
+            self.webSearchEnabled = defaults.bool(forKey: Keys.webSearchEnabled)
+        }
+        self.alarmShortcutName = defaults.string(forKey: Keys.alarmShortcutName) ?? "Maya Réveil"
+        self.fitbitClientID = defaults.string(forKey: Keys.fitbitClientID) ?? ""
     }
 
     var greetingPrompt: String {

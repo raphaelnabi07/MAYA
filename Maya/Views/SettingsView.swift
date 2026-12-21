@@ -14,6 +14,9 @@ struct SettingsView: View {
     @State private var isLoadingElevenVoices = false
     @State private var elevenVoicesError: String?
     @State private var glassesError: String?
+    @State private var fitbitStatusMessage: String?
+    @State private var isConnectingFitbit = false
+    @State private var isFitbitConnected = false
 
     init(controller: MayaAssistantController) {
         self.controller = controller
@@ -26,6 +29,7 @@ struct SettingsView: View {
                 profileSection
                 aiModelSection
                 apiKeysSection
+                capabilitiesAndFitbitSection
                 photoAndGlassesSection
                 voiceSection
                 siriSection
@@ -121,6 +125,83 @@ struct SettingsView: View {
             Text("Clés API (Keychain chiffré)")
         } footer: {
             Text("Les clés sont stockées uniquement dans le Keychain chiffré de ton iPhone et jamais dans le code source.")
+        }
+        .listRowBackground(Color.mayaCard)
+    }
+
+    private var capabilitiesAndFitbitSection: some View {
+        Section {
+            Toggle("Recherche Google en temps réel", isOn: $settings.webSearchEnabled)
+                .tint(Color.mayaCyan)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Nom du Raccourci Apple Réveil")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                TextField("Maya Réveil", text: $settings.alarmShortcutName)
+                    .autocorrectionDisabled()
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("Google Fitbit (Santé & Sommeil)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(isFitbitConnected ? "Connecté" : "Non connecté")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(isFitbitConnected ? Color.mayaCyan : .secondary)
+                }
+
+                TextField("Client ID Fitbit (dev.fitbit.com)", text: $settings.fitbitClientID)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .font(.callout.monospaced())
+
+                HStack(spacing: 12) {
+                    if isFitbitConnected {
+                        Button("Tester Fitbit") {
+                            Task { await testFitbitConnection() }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(Color.mayaCyan)
+                        .foregroundStyle(Color.mayaBackground)
+                        .controlSize(.small)
+
+                        Button("Déconnecter", role: .destructive) {
+                            controller.fitbitService.disconnect()
+                            isFitbitConnected = false
+                            fitbitStatusMessage = "Compte Fitbit déconnecté."
+                        }
+                        .controlSize(.small)
+                    } else {
+                        Button {
+                            Task { await connectFitbit() }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "heart.text.square.fill")
+                                Text(isConnectingFitbit ? "Connexion…" : "Connecter mon compte Fitbit")
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(Color.mayaCyan)
+                        .foregroundStyle(Color.mayaBackground)
+                        .controlSize(.small)
+                        .disabled(isConnectingFitbit)
+                    }
+                }
+
+                if let fitbitStatusMessage {
+                    Text(fitbitStatusMessage)
+                        .font(.caption)
+                        .foregroundStyle(Color.mayaCyan)
+                }
+            }
+            .padding(.vertical, 2)
+        } header: {
+            Text("Pouvoirs, Réveils & Google Fitbit")
+        } footer: {
+            Text("URL de redirection Fitbit : maya://fitbit-auth (application personnelle gratuite sur dev.fitbit.com). Calendrier, Rappels, GPS, Notes, Minuteurs, Contacts et Plans sont activés nativement.")
         }
         .listRowBackground(Color.mayaCard)
     }
@@ -333,6 +414,33 @@ struct SettingsView: View {
         vertexKeyInput = controller.keychain.load(.vertexAPIKey) ?? ""
         elevenLabsKeyInput = controller.keychain.load(.elevenLabsAPIKey) ?? ""
         appleVoices = SpeechSynthesisService.availableFrenchAppleVoices()
+        isFitbitConnected = controller.fitbitService.isConnected
+    }
+
+    private func connectFitbit() async {
+        isConnectingFitbit = true
+        fitbitStatusMessage = nil
+        do {
+            try await controller.fitbitService.connect(clientID: settings.fitbitClientID)
+            isFitbitConnected = controller.fitbitService.isConnected
+            fitbitStatusMessage = "Compte Google Fitbit connecté !"
+        } catch {
+            fitbitStatusMessage = error.localizedDescription
+        }
+        isConnectingFitbit = false
+    }
+
+    private func testFitbitConnection() async {
+        fitbitStatusMessage = "Lecture des données du jour…"
+        do {
+            let summary = try await controller.fitbitService.fetchHealthSummary(
+                date: "today",
+                clientID: settings.fitbitClientID
+            )
+            fitbitStatusMessage = summary.formattedSummary
+        } catch {
+            fitbitStatusMessage = error.localizedDescription
+        }
     }
 
     private func saveKey(_ value: String, for key: KeychainKey, label: String) {

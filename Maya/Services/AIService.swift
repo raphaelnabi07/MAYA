@@ -18,19 +18,25 @@ struct AIRequestConfig: Sendable {
     let fallbackModel: String
     let apiKey: String
     let userFirstName: String
+    let webSearchEnabled: Bool
+    let toolsEnabled: Bool
 
     init(
         model: String = "gemini-2.5-flash-lite",
         fallbackEnabled: Bool = true,
         fallbackModel: String = "gemini-2.5-flash",
         apiKey: String,
-        userFirstName: String = ""
+        userFirstName: String = "",
+        webSearchEnabled: Bool = true,
+        toolsEnabled: Bool = true
     ) {
         self.model = model
         self.fallbackEnabled = fallbackEnabled
         self.fallbackModel = fallbackModel
         self.apiKey = apiKey
         self.userFirstName = userFirstName
+        self.webSearchEnabled = webSearchEnabled
+        self.toolsEnabled = toolsEnabled
     }
 }
 
@@ -38,6 +44,14 @@ struct AIReplyResult: Sendable, Equatable {
     let text: String
     let usedModel: String
     let usedFallback: Bool
+    let executedTools: [String]
+
+    init(text: String, usedModel: String, usedFallback: Bool, executedTools: [String] = []) {
+        self.text = text
+        self.usedModel = usedModel
+        self.usedFallback = usedFallback
+        self.executedTools = executedTools
+    }
 }
 
 enum AIServiceError: LocalizedError, Equatable {
@@ -70,17 +84,34 @@ enum AIServiceError: LocalizedError, Equatable {
 }
 
 protocol AIServiceProviding: Sendable {
-    func generateReply(history: [AIChatTurn], config: AIRequestConfig) async throws -> AIReplyResult
+    func generateReply(
+        history: [AIChatTurn],
+        config: AIRequestConfig,
+        toolExecutor: (@Sendable (AIToolCall) async -> String)?,
+        onToolActivity: (@Sendable (String) -> Void)?
+    ) async throws -> AIReplyResult
+}
+
+extension AIServiceProviding {
+    func generateReply(history: [AIChatTurn], config: AIRequestConfig) async throws -> AIReplyResult {
+        try await generateReply(history: history, config: config, toolExecutor: nil, onToolActivity: nil)
+    }
 }
 
 final class AIService: AIServiceProviding, @unchecked Sendable {
     private let session: URLSession
+    private let maxToolRounds = 5
 
     init(session: URLSession = .shared) {
         self.session = session
     }
 
-    func generateReply(history: [AIChatTurn], config: AIRequestConfig) async throws -> AIReplyResult {
+    func generateReply(
+        history: [AIChatTurn],
+        config: AIRequestConfig,
+        toolExecutor: (@Sendable (AIToolCall) async -> String)? = nil,
+        onToolActivity: (@Sendable (String) -> Void)? = nil
+    ) async throws -> AIReplyResult {
         let trimmedKey = config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedKey.isEmpty else {
             throw AIServiceError.missingAPIKey
@@ -91,88 +122,205 @@ final class AIService: AIServiceProviding, @unchecked Sendable {
         let effectivePrimary = primary.isEmpty ? "gemini-2.5-flash-lite" : primary
 
         do {
-            let text = try await callVertexAI(
+            return try await runAgentLoop(
                 history: history,
                 systemPrompt: systemPrompt,
                 model: effectivePrimary,
-                apiKey: trimmedKey
+                apiKey: trimmedKey,
+                config: config,
+                usedFallback: false,
+                toolExecutor: toolExecutor,
+                onToolActivity: onToolActivity
             )
-            return AIReplyResult(text: text, usedModel: effectivePrimary, usedFallback: false)
         } catch let error as AIServiceError {
             let fallback = config.fallbackModel.trimmingCharacters(in: .whitespacesAndNewlines)
             if case .quotaExceeded = error,
                config.fallbackEnabled,
                !fallback.isEmpty,
                fallback != effectivePrimary {
-                let text = try await callVertexAI(
+                return try await runAgentLoop(
                     history: history,
                     systemPrompt: systemPrompt,
                     model: fallback,
-                    apiKey: trimmedKey
+                    apiKey: trimmedKey,
+                    config: config,
+                    usedFallback: true,
+                    toolExecutor: toolExecutor,
+                    onToolActivity: onToolActivity
                 )
-                return AIReplyResult(text: text, usedModel: fallback, usedFallback: true)
             }
             throw error
         }
     }
 
-    static func buildSystemPrompt(userFirstName: String) -> String {
+    static func buildSystemPrompt(userFirstName: String, now: Date = Date()) -> String {
         let trimmedName = userFirstName.trimmingCharacters(in: .whitespacesAndNewlines)
         let nameContext = trimmedName.isEmpty
             ? ""
             : "L'utilisateur s'appelle \(trimmedName). "
+
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "fr_FR")
+        df.timeZone = TimeZone.current
+        df.dateFormat = "EEEE d MMMM yyyy, HH:mm (zzz)"
+        let dateContext = df.string(from: now)
+
         return """
-        Tu es Maya (Meta Assistante Yeux & Audio), une assistante vocale personnelle en français utilisée sur iPhone, AirPods ou lunettes Ray-Ban Meta. \
+        Tu es Maya (Meta Assistante Yeux & Audio), une assistante vocale personnelle polyvalente en français utilisée sur iPhone, AirPods ou lunettes Ray-Ban Meta. \
         \(nameContext)\
+        Date et heure actuelles : \(dateContext). \
+        Tu disposes d'outils natifs (recherche Google en temps réel, localisation GPS, calendrier Apple, rappels Apple, notes Maya, minuteurs/réveils, raccourcis iOS, données santé Google Fitbit, contacts, appels/SMS/Plans, état batterie). \
+        Utilise tes outils dès que nécessaire : appelle `web_search` pour toute info récente (météo, actualités, scores, horaires, prix), appelle `get_current_location` avant une recherche locale ('ici', 'autour de moi'), et `get_fitbit_health` pour les pas, la fréquence cardiaque ou le sommeil. \
         Réponds de manière naturelle, claire et concise pour être lue à voix haute (2 à 4 phrases maximum sauf si on te demande un développement détaillé). \
         N'utilise ni Markdown, ni astérisques, ni listes à puces complexes. \
         Si une image est fournie, décris précisément ce qui répond à la question de l'utilisateur.
         """
     }
 
-    // MARK: - Vertex AI (Google Cloud Gemini API)
+    // MARK: - Multi-Step Agent Tool Calling Loop
 
-    private func callVertexAI(
+    private func runAgentLoop(
         history: [AIChatTurn],
         systemPrompt: String,
         model: String,
-        apiKey: String
-    ) async throws -> String {
+        apiKey: String,
+        config: AIRequestConfig,
+        usedFallback: Bool,
+        toolExecutor: (@Sendable (AIToolCall) async -> String)?,
+        onToolActivity: (@Sendable (String) -> Void)?
+    ) async throws -> AIReplyResult {
+        var workingContents = Self.buildInitialContents(from: history)
+        var executedTools: [String] = []
+
+        let shouldAttachTools = config.toolsEnabled && (toolExecutor != nil || config.webSearchEnabled)
+        let toolPayload: [[String: Any]]? = shouldAttachTools
+            ? [["functionDeclarations": MayaToolDefinitions.declarations(includeWebSearch: config.webSearchEnabled)]]
+            : nil
+
+        for round in 0..<maxToolRounds {
+            let allowToolsThisRound = round < (maxToolRounds - 1)
+            let rawResponse = try await sendVertexRequest(
+                model: model,
+                apiKey: apiKey,
+                systemPrompt: systemPrompt,
+                contents: workingContents,
+                tools: allowToolsThisRound ? toolPayload : nil
+            )
+
+            let parsed = Self.parseCandidate(from: rawResponse)
+
+            if !parsed.functionCalls.isEmpty, allowToolsThisRound {
+                if let rawContent = parsed.rawContent {
+                    workingContents.append(rawContent)
+                }
+
+                var responseParts: [[String: Any]] = []
+                for call in parsed.functionCalls {
+                    executedTools.append(call.name)
+                    onToolActivity?(MayaToolDefinitions.userFacingActivityLabel(for: call.name))
+
+                    let output: String
+                    if call.name == "web_search" {
+                        let query = call.stringArg("query")
+                        output = await performGroundedWebSearch(
+                            query: query,
+                            model: model,
+                            apiKey: apiKey
+                        )
+                    } else if let toolExecutor {
+                        output = await toolExecutor(call)
+                    } else {
+                        output = "Outil \(call.name) indisponible."
+                    }
+
+                    responseParts.append([
+                        "functionResponse": [
+                            "name": call.name,
+                            "response": ["result": output]
+                        ]
+                    ])
+                }
+
+                workingContents.append([
+                    "role": "user",
+                    "parts": responseParts
+                ])
+                continue
+            }
+
+            guard !parsed.text.isEmpty else {
+                throw AIServiceError.emptyResponse
+            }
+
+            return AIReplyResult(
+                text: parsed.text,
+                usedModel: model,
+                usedFallback: usedFallback,
+                executedTools: executedTools
+            )
+        }
+
+        throw AIServiceError.emptyResponse
+    }
+
+    // MARK: - Grounded Google Search Sub-Call (Vertex AI Native Google Search)
+
+    private func performGroundedWebSearch(query: String, model: String, apiKey: String) async -> String {
+        let cleanQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanQuery.isEmpty else {
+            return "Requête de recherche vide."
+        }
+
+        let searchContents: [[String: Any]] = [[
+            "role": "user",
+            "parts": [["text": cleanQuery]]
+        ]]
+
+        let searchSystem = "Recherche sur Google et renvoie une synthèse factuelle, précise et à jour en français (chiffres, dates, météo, résultats exacts)."
+
+        do {
+            let raw = try await sendVertexRequest(
+                model: model,
+                apiKey: apiKey,
+                systemPrompt: searchSystem,
+                contents: searchContents,
+                tools: [["googleSearch": [:] as [String: Any]]]
+            )
+            let parsed = Self.parseCandidate(from: raw)
+            return parsed.text.isEmpty ? "Aucun résultat trouvé sur Google pour « \(cleanQuery) »." : parsed.text
+        } catch {
+            return "Recherche Google temporairement indisponible : \(error.localizedDescription)"
+        }
+    }
+
+    // MARK: - Low-Level Vertex AI HTTP Request
+
+    private func sendVertexRequest(
+        model: String,
+        apiKey: String,
+        systemPrompt: String,
+        contents: [[String: Any]],
+        tools: [[String: Any]]?
+    ) async throws -> [String: Any] {
         let encodedModel = model.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? model
         guard let url = URL(string: "https://aiplatform.googleapis.com/v1/publishers/google/models/\(encodedModel):generateContent") else {
             throw AIServiceError.invalidURL
         }
 
-        let contents: [[String: Any]] = history.map { turn in
-            var parts: [[String: Any]] = []
-            if let imageData = turn.imageJPEGData {
-                parts.append([
-                    "inlineData": [
-                        "mimeType": "image/jpeg",
-                        "data": imageData.base64EncodedString()
-                    ]
-                ])
-            }
-            let text = turn.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !text.isEmpty || parts.isEmpty {
-                parts.append(["text": text.isEmpty ? "Décris cette image." : text])
-            }
-            return [
-                "role": turn.role == .user ? "user" : "model",
-                "parts": parts
-            ]
-        }
-
-        let payload: [String: Any] = [
+        var payload: [String: Any] = [
             "systemInstruction": [
                 "parts": [["text": systemPrompt]]
             ],
             "contents": contents,
             "generationConfig": [
-                "temperature": 0.7,
-                "maxOutputTokens": 600
+                "temperature": 0.65,
+                "maxOutputTokens": 700
             ]
         ]
+
+        if let tools, !tools.isEmpty {
+            payload["tools"] = tools
+        }
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -193,19 +341,82 @@ final class AIService: AIServiceProviding, @unchecked Sendable {
             throw AIServiceError.httpError(statusCode: statusCode, message: serverMsg)
         }
 
-        let decoded = try JSONDecoder().decode(VertexGeminiResponse.self, from: data)
-        let replyText = decoded.candidates?
-            .first?
-            .content?
-            .parts?
-            .compactMap(\.text)
-            .joined(separator: "\n")
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-
-        guard !replyText.isEmpty else {
+        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw AIServiceError.emptyResponse
         }
-        return replyText
+        return json
+    }
+
+    // MARK: - Payload & Response Parsing
+
+    private static func buildInitialContents(from history: [AIChatTurn]) -> [[String: Any]] {
+        history.map { turn in
+            var parts: [[String: Any]] = []
+            if let imageData = turn.imageJPEGData {
+                parts.append([
+                    "inlineData": [
+                        "mimeType": "image/jpeg",
+                        "data": imageData.base64EncodedString()
+                    ]
+                ])
+            }
+            let text = turn.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty || parts.isEmpty {
+                parts.append(["text": text.isEmpty ? "Décris cette image." : text])
+            }
+            return [
+                "role": turn.role == .user ? "user" : "model",
+                "parts": parts
+            ]
+        }
+    }
+
+    private struct ParsedCandidate {
+        let text: String
+        let functionCalls: [AIToolCall]
+        let rawContent: [String: Any]?
+    }
+
+    private static func parseCandidate(from json: [String: Any]) -> ParsedCandidate {
+        guard let candidates = json["candidates"] as? [[String: Any]],
+              let first = candidates.first,
+              let content = first["content"] as? [String: Any],
+              let parts = content["parts"] as? [[String: Any]] else {
+            return ParsedCandidate(text: "", functionCalls: [], rawContent: nil)
+        }
+
+        var textSegments: [String] = []
+        var calls: [AIToolCall] = []
+
+        for part in parts {
+            if let text = part["text"] as? String {
+                textSegments.append(text)
+            }
+            if let fnCall = part["functionCall"] as? [String: Any],
+               let name = fnCall["name"] as? String {
+                var stringArgs: [String: String] = [:]
+                if let rawArgs = fnCall["args"] as? [String: Any] {
+                    for (k, v) in rawArgs {
+                        if let str = v as? String {
+                            stringArgs[k] = str
+                        } else if let num = v as? NSNumber {
+                            if CFGetTypeID(num) == CFBooleanGetTypeID() {
+                                stringArgs[k] = num.boolValue ? "true" : "false"
+                            } else {
+                                stringArgs[k] = num.stringValue
+                            }
+                        }
+                    }
+                }
+                calls.append(AIToolCall(name: name, arguments: stringArgs))
+            }
+        }
+
+        let joinedText = textSegments
+            .joined(separator: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        return ParsedCandidate(text: joinedText, functionCalls: calls, rawContent: content)
     }
 
     private static func extractErrorMessage(from data: Data) -> String {
@@ -216,17 +427,4 @@ final class AIService: AIServiceProviding, @unchecked Sendable {
         }
         return String(data: data, encoding: .utf8)?.prefix(180).description ?? "Réponse invalide"
     }
-}
-
-private struct VertexGeminiResponse: Decodable {
-    struct Candidate: Decodable {
-        struct Content: Decodable {
-            struct Part: Decodable {
-                let text: String?
-            }
-            let parts: [Part]?
-        }
-        let content: Content?
-    }
-    let candidates: [Candidate]?
 }

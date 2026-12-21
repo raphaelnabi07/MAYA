@@ -26,10 +26,34 @@
 - **Siri (App Intents)** :
   - *« Dis Siri, active Maya »* : ouvre Maya et lance la veille.
   - *« Dis Siri, désactive Maya »* : coupe micro, veille et session audio **sans ouvrir l'application**.
-- **IA & Voix** :
-  - **Gemini sur Vertex AI (Google Cloud)** (`gemini-2.5-flash-lite` par défaut), modèle configurable + **repli automatique sur erreur 429** vers un modèle de secours (`gemini-2.5-flash`).
-  - **Voix Apple françaises** triées par qualité (`Premium` > `Améliorée` > `Standard`), plus **ElevenLabs** optionnel (liste chargée via l'API, repli automatique sur Apple) et bouton **Tester la voix**.
-  - **Stockage sécurisé** : les deux clés API (Vertex AI + ElevenLabs) sont chiffrées dans le **Keychain iOS** (jamais dans le dépôt).
+- **IA, Outils Temps Réel & Voix (v2.0)** :
+  - **Gemini sur Vertex AI (Google Cloud)** (`gemini-2.5-flash-lite` par défaut, repli auto 429 vers `gemini-2.5-flash`) avec **Function Calling agentique (16 outils)** :
+    - **Recherche Google en temps réel** (météo, actualités, scores, horaires, prix, lieux)
+    - **Localisation GPS & adresse** (`CoreLocation`)
+    - **Calendrier Apple** (consulter & créer des rendez-vous) et **Rappels Apple** (consulter & ajouter des tâches)
+    - **Carnet de Notes intégré** (dicter, rechercher, supprimer des notes dans l'onglet Notes Maya)
+    - **Minuteurs, alertes & vrais réveils Horloge** (notifications locales + déclenchement de Raccourcis iOS)
+    - **Données de santé Google Fitbit** (pas, distance, calories, minutes actives, fréquence cardiaque au repos, sommeil profond/paradoxal/léger via OAuth 2.0 PKCE)
+    - **Contacts, Appels, SMS, Apple Plans & état batterie iPhone**
+  - **Voix Apple françaises** triées par qualité (`Premium` > `Améliorée` > `Standard`), plus **ElevenLabs** optionnel (repli automatique sur Apple) et bouton **Tester la voix**.
+  - **Stockage sécurisé** : clés API et jetons Fitbit chiffrés dans le **Keychain iOS**.
+
+---
+
+## Connecter Google Fitbit (100 % gratuit, compatible Sideloadly)
+
+1. Va sur [dev.fitbit.com/apps/new](https://dev.fitbit.com/apps/new) avec ton compte Google Fitbit.
+2. Crée une application de type **Personal** avec :
+   - **Redirect URL :** `maya://fitbit-auth`
+   - **Default Access Type :** `Read-Only`
+3. Copie le **OAuth 2.0 Client ID** et colle-le dans **Maya → Réglages → Pouvoirs, Réveils & Google Fitbit**.
+4. Clique sur **Connecter mon compte Fitbit** et valide les autorisations (activité, cœur, sommeil). Les jetons se rafraîchissent automatiquement.
+
+## Activer les vrais réveils Horloge Apple (30 secondes)
+
+1. Ouvre l'application **Raccourcis** sur iPhone → crée un raccourci nommé exactement **`Maya Réveil`**.
+2. Ajoute une seule action : **Ajouter une alarme** → heure = **Entrée du raccourci**.
+3. Désormais, quand tu dis *« Maya, mets un réveil à 7 h 30 »*, Maya crée à la fois une alerte et ton vrai réveil dans l'app Horloge d'iOS !
 
 ---
 

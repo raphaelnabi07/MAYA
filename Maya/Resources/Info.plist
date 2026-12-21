@@ -40,17 +40,33 @@
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
 		<string>fb-viewapp</string>
+		<string>shortcuts</string>
+		<string>tel</string>
+		<string>sms</string>
+		<string>maps</string>
 	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Maya utilise le Bluetooth pour se connecter à vos lunettes Ray-Ban Meta et à vos écouteurs.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Maya accède à votre calendrier pour consulter vos rendez-vous et en créer à la voix.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>Maya accède à votre calendrier pour consulter vos rendez-vous et en créer à la voix.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Maya utilise la caméra arrière de l'iPhone pour photographier et analyser ce qui se trouve devant vous.</string>
+	<key>NSContactsUsageDescription</key>
+	<string>Maya accède à vos contacts pour retrouver un numéro ou lancer un appel à votre demande.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Maya utilise votre localisation pour la météo locale, les adresses à proximité et les itinéraires.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Maya utilise le microphone de vos lunettes Ray-Ban Meta, de vos AirPods ou de votre iPhone pour vous écouter.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Maya accède à votre photothèque pour lire la dernière photo de votre galerie lorsque vous le demandez.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>Maya accède à vos rappels pour lire vos tâches et en créer à la voix.</string>
+	<key>NSRemindersUsageDescription</key>
+	<string>Maya accède à vos rappels pour lire vos tâches et en créer à la voix.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Maya utilise la reconnaissance vocale Apple en français pour détecter « Maya » et comprendre vos demandes.</string>
 	<key>UIApplicationSceneManifest</key>

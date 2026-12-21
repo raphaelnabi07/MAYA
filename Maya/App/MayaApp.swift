@@ -8,7 +8,7 @@ struct MayaApp: App {
 
     init() {
         do {
-            let schema = Schema([Conversation.self, Message.self])
+            let schema = Schema([Conversation.self, Message.self, MayaNote.self])
             let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
             self.modelContainer = try ModelContainer(for: schema, configurations: [config])
         } catch {

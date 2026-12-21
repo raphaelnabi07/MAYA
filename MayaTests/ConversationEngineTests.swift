@@ -39,7 +39,7 @@ final class ConversationEngineTests: XCTestCase {
         camera = MockCameraCapture()
         glasses = MockMetaGlasses()
 
-        let schema = Schema([Conversation.self, Message.self])
+        let schema = Schema([Conversation.self, Message.self, MayaNote.self])
         let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
         container = try ModelContainer(for: schema, configurations: [config])
 
@@ -367,7 +367,12 @@ private final class MockAIService: AIServiceProviding, @unchecked Sendable {
     var nextReply = "Réponse par défaut."
     var receivedHistories: [[AIChatTurn]] = []
 
-    func generateReply(history: [AIChatTurn], config: AIRequestConfig) async throws -> AIReplyResult {
+    func generateReply(
+        history: [AIChatTurn],
+        config: AIRequestConfig,
+        toolExecutor: (@Sendable (AIToolCall) async -> String)?,
+        onToolActivity: (@Sendable (String) -> Void)?
+    ) async throws -> AIReplyResult {
         receivedHistories.append(history)
         return AIReplyResult(text: nextReply, usedModel: config.model, usedFallback: false)
     }

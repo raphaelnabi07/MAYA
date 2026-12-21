@@ -8,6 +8,7 @@ struct HomeView: View {
 
     @ObservedObject var controller: MayaAssistantController
     @State private var showingSettings = false
+    @State private var showingNotes = false
     @State private var pulseScale: CGFloat = 1.0
 
     var body: some View {
@@ -44,6 +45,15 @@ struct HomeView: View {
                             .foregroundStyle(Color.mayaCyan.opacity(0.85))
                     }
                 }
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        showingNotes = true
+                    } label: {
+                        Image(systemName: "note.text")
+                            .foregroundStyle(Color.mayaCyan)
+                    }
+                    .accessibilityLabel("Notes Maya")
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         showingSettings = true
@@ -53,6 +63,10 @@ struct HomeView: View {
                     }
                     .accessibilityLabel("Réglages")
                 }
+            }
+            .sheet(isPresented: $showingNotes) {
+                NotesView()
+                    .preferredColorScheme(.dark)
             }
             .sheet(isPresented: $showingSettings) {
                 SettingsView(controller: controller)
@@ -122,15 +136,18 @@ struct HomeView: View {
     }
 
     private var phaseHeaderView: some View {
-        HStack(spacing: 8) {
+        let displayTitle = controller.activeToolLabel ?? controller.phase.statusTitle
+
+        return HStack(spacing: 8) {
             Circle()
                 .fill(statusDotColor)
                 .frame(width: 10, height: 10)
                 .shadow(color: statusDotColor.opacity(0.8), radius: 6)
 
-            Text(controller.phase.statusTitle)
+            Text(displayTitle)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.white)
+                .lineLimit(1)
 
             Spacer()
 
@@ -326,8 +343,10 @@ struct HomeView: View {
                 Text("Exemples à voix haute :")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(Color.mayaCyan)
-                Text("• « Maya, résume-moi les actualités tech »")
-                Text("• « Maya, analyse la dernière photo de ma galerie »")
+                Text("• « Maya, quel temps fait-il ici ? »")
+                Text("• « Maya, combien de pas j'ai fait sur Fitbit ? »")
+                Text("• « Maya, ajoute un RDV demain à 14 h »")
+                Text("• « Maya, mets un minuteur de 10 minutes »")
                 Text("• « Maya, qu'est-ce qu'il y a devant moi ? »")
             }
             .font(.caption)

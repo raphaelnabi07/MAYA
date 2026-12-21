@@ -4,6 +4,8 @@ import Security
 enum KeychainKey: String, CaseIterable, Sendable {
     case vertexAPIKey = "com.maya.assistant.vertexAPIKey"
     case elevenLabsAPIKey = "com.maya.assistant.elevenLabsAPIKey"
+    case fitbitAccessToken = "com.maya.assistant.fitbitAccessToken"
+    case fitbitRefreshToken = "com.maya.assistant.fitbitRefreshToken"
 }
 
 protocol KeychainStoring: Sendable {

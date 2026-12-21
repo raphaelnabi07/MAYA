@@ -11,6 +11,7 @@ final class MayaAssistantController: ObservableObject {
     @Published private(set) var phase: AssistantPhase = .idle
     @Published private(set) var isStandbyEnabled: Bool = false
     @Published private(set) var liveTranscript: String = ""
+    @Published private(set) var activeToolLabel: String?
     @Published private(set) var lastErrorMessage: String?
     @Published private(set) var audioRoute: AudioRouteInfo = .defaultPhone
     @Published private(set) var glassesState: GlassesConnectionState = .sdkNotInstalled
@@ -28,6 +29,8 @@ final class MayaAssistantController: ObservableObject {
     let photoLibrary: PhotoLibraryProviding
     let cameraCapture: CameraCaptureProviding
     let metaGlasses: MetaGlassesProviding
+    let fitbitService: FitbitProviding
+    let toolsExecutor: MayaToolsExecuting
 
     private var modelContext: ModelContext?
 
@@ -61,13 +64,19 @@ final class MayaAssistantController: ObservableObject {
         photoLibrary: PhotoLibraryProviding = PhotoLibraryService(),
         cameraCapture: CameraCaptureProviding? = nil,
         metaGlasses: MetaGlassesProviding? = nil,
+        fitbitService: FitbitProviding? = nil,
+        toolsExecutor: MayaToolsExecuting? = nil,
         endOfUtteranceSilence: TimeInterval = 1.8,
         inactivityTimeout: TimeInterval = 10.0,
         standbyRolloverInterval: TimeInterval = 50.0
     ) {
-        self.settings = settings ?? AppSettings()
+        let resolvedSettings = settings ?? AppSettings()
+        let resolvedAudio = audioSession ?? AudioSessionManager()
+        let resolvedFitbit = fitbitService ?? FitbitService(keychain: keychain)
+
+        self.settings = resolvedSettings
         self.keychain = keychain
-        self.audioSession = audioSession ?? AudioSessionManager()
+        self.audioSession = resolvedAudio
         self.remoteCommands = remoteCommands ?? RemoteCommandManager()
         self.speechRecognition = speechRecognition ?? SpeechRecognitionService()
         self.speechSynthesis = speechSynthesis ?? SpeechSynthesisService()
@@ -75,6 +84,16 @@ final class MayaAssistantController: ObservableObject {
         self.photoLibrary = photoLibrary
         self.cameraCapture = cameraCapture ?? CameraCaptureService()
         self.metaGlasses = metaGlasses ?? MetaGlassesService()
+        self.fitbitService = resolvedFitbit
+        self.toolsExecutor = toolsExecutor ?? MayaToolsExecutor(
+            settings: resolvedSettings,
+            locationService: LocationService(),
+            calendarService: CalendarRemindersService(),
+            alarmService: AlarmAndTimerService(),
+            contactsService: ContactsAndActionsService(),
+            fitbitService: resolvedFitbit,
+            audioRouteProvider: { resolvedAudio.currentRoute.summary }
+        )
         self.endOfUtteranceSilence = endOfUtteranceSilence
         self.inactivityTimeout = inactivityTimeout
         self.standbyRolloverInterval = standbyRolloverInterval
@@ -87,6 +106,9 @@ final class MayaAssistantController: ObservableObject {
 
     func attachModelContext(_ context: ModelContext) {
         self.modelContext = context
+        if let executor = toolsExecutor as? MayaToolsExecutor {
+            executor.attachModelContext(context)
+        }
     }
 
     func configureGlassesOnLaunch() {
@@ -562,11 +584,28 @@ final class MayaAssistantController: ObservableObject {
             fallbackEnabled: settings.vertexFallbackEnabled,
             fallbackModel: settings.vertexFallbackModel,
             apiKey: apiKey,
-            userFirstName: settings.userFirstName
+            userFirstName: settings.userFirstName,
+            webSearchEnabled: settings.webSearchEnabled,
+            toolsEnabled: true
         )
 
         do {
-            let result = try await aiService.generateReply(history: history, config: config)
+            activeToolLabel = nil
+            let result = try await aiService.generateReply(
+                history: history,
+                config: config,
+                toolExecutor: { [weak self] call in
+                    guard let self else { return "Session annulée." }
+                    return await self.executeToolOnMainActor(call)
+                },
+                onToolActivity: { [weak self] label in
+                    Task { @MainActor [weak self] in
+                        self?.activeToolLabel = label
+                        self?.remoteCommands.updateNowPlaying(statusSubtitle: label)
+                    }
+                }
+            )
+            activeToolLabel = nil
             guard !Task.isCancelled, conversationGeneration == generation else { return }
 
             appendMessage(role: .assistant, content: result.text, imageData: nil, to: conversation)
@@ -587,11 +626,16 @@ final class MayaAssistantController: ObservableObject {
 
             beginCommandListening(generation: generation)
         } catch {
+            activeToolLabel = nil
             guard !Task.isCancelled, conversationGeneration == generation else { return }
             let message = error.localizedDescription
             lastErrorMessage = message
             await speakErrorAndContinue(message, generation: generation)
         }
+    }
+
+    private func executeToolOnMainActor(_ call: AIToolCall) async -> String {
+        await toolsExecutor.execute(call)
     }
 
     private func speakErrorAndContinue(_ message: String, generation: UUID) async {
@@ -608,6 +652,7 @@ final class MayaAssistantController: ObservableObject {
         cancelAllTasksAndStopListening()
         speechSynthesis.stop()
         activeConversation = nil
+        activeToolLabel = nil
         pendingWakeMatch = nil
         currentCommandTranscript = ""
         liveTranscript = ""
