@@ -3,6 +3,7 @@ import SwiftUI
 
 @main
 struct MayaApp: App {
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var controller = MayaAssistantController.shared
     private let modelContainer: ModelContainer
 
@@ -25,6 +26,16 @@ struct MayaApp: App {
                     controller.attachModelContext(modelContainer.mainContext)
                     controller.configureGlassesOnLaunch()
                     MayaShortcutsProvider.updateAppShortcutParameters()
+                    Task { @MainActor in
+                        await controller.ensureAutoStandbyIfAllowed()
+                    }
+                }
+                .onChange(of: scenePhase) { _, newPhase in
+                    if newPhase == .active {
+                        Task { @MainActor in
+                            await controller.ensureAutoStandbyIfAllowed()
+                        }
+                    }
                 }
                 .onOpenURL { url in
                     Task { @MainActor in

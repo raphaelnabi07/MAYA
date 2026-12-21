@@ -75,6 +75,7 @@ final class AppSettings: ObservableObject {
         static let alarmShortcutName = "maya.alarmShortcutName"
         static let fitbitClientID = "maya.fitbitClientID"
         static let soundCuesEnabled = "maya.soundCuesEnabled"
+        static let standbyManuallyDisabled = "maya.standbyManuallyDisabled"
     }
 
     private let defaults: UserDefaults
@@ -135,6 +136,10 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(soundCuesEnabled, forKey: Keys.soundCuesEnabled) }
     }
 
+    @Published var standbyManuallyDisabled: Bool {
+        didSet { defaults.set(standbyManuallyDisabled, forKey: Keys.standbyManuallyDisabled) }
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         self.userFirstName = defaults.string(forKey: Keys.userFirstName) ?? ""
@@ -164,6 +169,7 @@ final class AppSettings: ObservableObject {
         } else {
             self.soundCuesEnabled = defaults.bool(forKey: Keys.soundCuesEnabled)
         }
+        self.standbyManuallyDisabled = defaults.bool(forKey: Keys.standbyManuallyDisabled)
     }
 
     var greetingPrompt: String {

@@ -5,6 +5,7 @@ enum PhotoLibraryError: LocalizedError {
     case permissionDenied
     case noPhotosFound
     case failedToLoadImage
+    case failedToSaveImage
 
     var errorDescription: String? {
         switch self {
@@ -14,12 +15,15 @@ enum PhotoLibraryError: LocalizedError {
             return "Aucune photo n'a été trouvée dans ta galerie."
         case .failedToLoadImage:
             return "Impossible de lire la dernière photo de ta galerie."
+        case .failedToSaveImage:
+            return "Impossible d'enregistrer la photo dans ta galerie."
         }
     }
 }
 
 protocol PhotoLibraryProviding: Sendable {
     func fetchLatestPhotoJPEG() async throws -> Data
+    func savePhotoToLibrary(_ jpegData: Data) async throws
 }
 
 final class PhotoLibraryService: PhotoLibraryProviding, @unchecked Sendable {
@@ -57,5 +61,22 @@ final class PhotoLibraryService: PhotoLibraryProviding, @unchecked Sendable {
             throw PhotoLibraryError.failedToLoadImage
         }
         return resizedJPEG
+    }
+
+    func savePhotoToLibrary(_ jpegData: Data) async throws {
+        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard status == .authorized || status == .limited else {
+            throw PhotoLibraryError.permissionDenied
+        }
+
+        let dataToSave = jpegData
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                let request = PHAssetCreationRequest.forAsset()
+                request.addResource(with: .photo, data: dataToSave, options: nil)
+            }
+        } catch {
+            throw PhotoLibraryError.failedToSaveImage
+        }
     }
 }

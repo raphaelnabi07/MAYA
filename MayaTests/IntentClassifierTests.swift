@@ -6,6 +6,13 @@ final class IntentClassifierTests: XCTestCase {
         let stopInputs = [
             "stop",
             "Stop.",
+            "merci",
+            "Merci.",
+            "ok merci",
+            "merci beaucoup",
+            "merci bien",
+            "super merci",
+            "parfait merci",
             "non merci",
             "Non, merci !",
             "c'est tout",
@@ -65,6 +72,30 @@ final class IntentClassifierTests: XCTestCase {
         XCTAssertEqual(
             IntentClassifier.classify(oppositePrompt),
             .photoQuestion(command: .liveCamera, prompt: oppositePrompt)
+        )
+    }
+
+    func testRecognizesPureTakePhotoCommands() {
+        let inputs = [
+            "prends une photo",
+            "Prends une photo s'il te plaît",
+            "fais une photo",
+            "tu peux prendre une photo maintenant",
+            "capture une photo"
+        ]
+
+        for input in inputs {
+            XCTAssertEqual(
+                IntentClassifier.classify(input),
+                .takeAndSavePhoto(prompt: input),
+                "Expected takeAndSavePhoto for: \(input)"
+            )
+        }
+
+        let questionWithPhoto = "Prends une photo et dis-moi ce que c'est"
+        XCTAssertEqual(
+            IntentClassifier.classify(questionWithPhoto),
+            .photoQuestion(command: .liveCamera, prompt: questionWithPhoto)
         )
     }
 

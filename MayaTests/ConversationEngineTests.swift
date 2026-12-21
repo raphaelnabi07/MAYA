@@ -191,6 +191,7 @@ final class ConversationEngineTests: XCTestCase {
         try await waitUntil { self.ai.receivedHistories.count == 1 && self.controller.phase == .listeningCommand }
 
         XCTAssertEqual(photos.fetchCount, 1)
+        XCTAssertTrue(photos.savedPhotos.isEmpty, "Gallery photo should not be re-saved")
         XCTAssertEqual(ai.receivedHistories.first?.first?.imageJPEGData, sampleJPEG)
 
         let conversations = try container.mainContext.fetch(FetchDescriptor<Conversation>())
@@ -223,6 +224,78 @@ final class ConversationEngineTests: XCTestCase {
         speech.emitTranscript("Maya qu'est-ce qu'il y a en face de moi", isFinal: true)
         try await waitUntil { self.glasses.captureCount == 1 && self.controller.phase == .listeningCommand }
         XCTAssertEqual(ai.receivedHistories.last?.last?.imageJPEGData, glassesJPEG)
+        XCTAssertEqual(photos.savedPhotos, [phoneJPEG, glassesJPEG], "Live photos must be saved to Photos gallery")
+    }
+
+    @MainActor
+    func testTakePhotoCommandCapturesSavesToGalleryAndReturnsToStandby() async throws {
+        try setUpHarness()
+        defer { tearDownHarness() }
+        let snapJPEG = Data([0x11, 0x22, 0x33])
+        camera.jpegToReturn = snapJPEG
+        settings.photoSource = .iphoneCamera
+
+        await controller.activateStandby()
+        speech.emitTranscript("Maya prends une photo", isFinal: true)
+
+        try await waitUntil { self.tts.spokenTexts.count == 1 && self.controller.phase == .standby }
+
+        XCTAssertEqual(camera.captureCount, 1)
+        XCTAssertEqual(photos.savedPhotos, [snapJPEG])
+        XCTAssertTrue(ai.receivedHistories.isEmpty, "Pure 'prends une photo' does not need an AI call")
+        XCTAssertEqual(tts.spokenTexts, ["Photo enregistrée dans ta galerie."])
+    }
+
+    @MainActor
+    func testAutoStandbyActivatesOnLaunchUnlessManuallyDisabled() async throws {
+        try setUpHarness()
+        defer { tearDownHarness() }
+
+        XCTAssertFalse(controller.isStandbyEnabled)
+        XCTAssertFalse(settings.standbyManuallyDisabled)
+
+        // App opens -> continuous standby activates automatically
+        await controller.ensureAutoStandbyIfAllowed()
+        XCTAssertTrue(controller.isStandbyEnabled)
+        XCTAssertEqual(controller.phase, .standby)
+
+        // User manually disables standby -> auto-standby respects manual disable
+        controller.deactivateCompletely()
+        XCTAssertTrue(settings.standbyManuallyDisabled)
+        XCTAssertFalse(controller.isStandbyEnabled)
+
+        await controller.ensureAutoStandbyIfAllowed()
+        XCTAssertFalse(controller.isStandbyEnabled)
+        XCTAssertEqual(controller.phase, .idle)
+
+        // User re-enables standby -> flag resets
+        await controller.activateStandby()
+        XCTAssertFalse(settings.standbyManuallyDisabled)
+        XCTAssertTrue(controller.isStandbyEnabled)
+    }
+
+    @MainActor
+    func testMerciAlonePausesAndWaitsForWakeWordAgain() async throws {
+        try setUpHarness()
+        defer { tearDownHarness() }
+        ai.nextReply = "Il est midi."
+
+        await controller.activateStandby()
+        speech.emitTranscript("Maya quelle heure est-il", isFinal: true)
+        try await waitUntil { self.tts.spokenTexts.count == 2 && self.controller.phase == .listeningCommand }
+
+        let spokenBeforeMerci = tts.spokenTexts.count
+        speech.emitTranscript("merci", isFinal: true)
+        try await waitUntil { self.controller.phase == .standby }
+
+        XCTAssertEqual(tts.spokenTexts.count, spokenBeforeMerci, "Saying 'merci' must stay silent and return to standby")
+        XCTAssertEqual(soundCues.pauseCueCount, 1)
+
+        // Random speech without "Maya" while in standby must be ignored
+        speech.emitTranscript("bonjour comment ça va", isFinal: true)
+        try await Task.sleep(nanoseconds: 80_000_000)
+        XCTAssertEqual(controller.phase, .standby)
+        XCTAssertEqual(tts.spokenTexts.count, spokenBeforeMerci)
     }
 
     @MainActor
@@ -253,6 +326,7 @@ final class ConversationEngineTests: XCTestCase {
         controller.deactivateCompletely()
 
         XCTAssertFalse(controller.isStandbyEnabled)
+        XCTAssertTrue(settings.standbyManuallyDisabled)
         XCTAssertEqual(controller.phase, .idle)
         XCTAssertFalse(audio.isActive)
         XCTAssertFalse(audio.silentKeepAliveRunning)
@@ -410,10 +484,15 @@ private final class MockAIService: AIServiceProviding, @unchecked Sendable {
 private final class MockPhotoLibrary: PhotoLibraryProviding, @unchecked Sendable {
     var jpegToReturn = Data([0xFF, 0xD8])
     var fetchCount = 0
+    var savedPhotos: [Data] = []
 
     func fetchLatestPhotoJPEG() async throws -> Data {
         fetchCount += 1
         return jpegToReturn
+    }
+
+    func savePhotoToLibrary(_ jpegData: Data) async throws {
+        savedPhotos.append(jpegData)
     }
 }
 

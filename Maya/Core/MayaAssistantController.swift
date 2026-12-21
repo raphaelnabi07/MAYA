@@ -129,8 +129,27 @@ final class MayaAssistantController: ObservableObject {
 
     // MARK: - Public Controls (UI, Siri, Glasses Tap)
 
+    /// Automatically enables continuous standby on app launch / foreground unless the user manually turned it OFF.
+    func ensureAutoStandbyIfAllowed() async {
+        guard !settings.standbyManuallyDisabled else { return }
+
+        if !isStandbyEnabled {
+            await activateStandby()
+            return
+        }
+
+        if phase == .standby {
+            try? audioSession.configureAndActivate()
+            audioSession.startSilentKeepAlive()
+            if activeListeningSessionID == nil {
+                enterStandbyListening()
+            }
+        }
+    }
+
     /// Enables standby mode ("Veille ON"): listens continuously for "Maya" and stays alive in background.
     func activateStandby() async {
+        settings.standbyManuallyDisabled = false
         lastErrorMessage = nil
         let granted = await speechRecognition.requestPermissions()
         guard granted else {
@@ -160,6 +179,7 @@ final class MayaAssistantController: ObservableObject {
     /// Disables standby and completely tears down mic, TTS, keep-alive and AVAudioSession (used by Veille OFF & Siri "Désactive Maya").
     func deactivateCompletely() {
         conversationGeneration = UUID()
+        settings.standbyManuallyDisabled = true
         isStandbyEnabled = false
         cancelAllTasksAndStopListening()
         soundCues.stopThinkingPulse()
@@ -229,7 +249,8 @@ final class MayaAssistantController: ObservableObject {
 
         audioSession.onInterruptionEnded = { [weak self] in
             guard let self else { return }
-            if self.isStandbyEnabled && !self.phase.isConversationActive {
+            if self.isStandbyEnabled && !self.settings.standbyManuallyDisabled && !self.phase.isConversationActive {
+                try? self.audioSession.configureAndActivate()
                 self.audioSession.startSilentKeepAlive()
                 self.enterStandbyListening()
             }
@@ -267,8 +288,14 @@ final class MayaAssistantController: ObservableObject {
             scheduleStandbyRollover(for: sessionID)
         } catch {
             lastErrorMessage = error.localizedDescription
-            phase = .idle
-            isStandbyEnabled = false
+            if isStandbyEnabled && !settings.standbyManuallyDisabled {
+                // Keep continuous standby alive and retry automatically after transient audio/ASR hiccups.
+                phase = .standby
+                scheduleStandbyRestart(delay: 1.5)
+            } else {
+                phase = .idle
+                isStandbyEnabled = false
+            }
         }
     }
 
@@ -579,6 +606,49 @@ final class MayaAssistantController: ObservableObject {
             endConversationSilently()
             return
 
+        case .takeAndSavePhoto(let prompt):
+            if settings.soundCuesEnabled {
+                soundCues.playEndOfSpeechTum()
+            }
+            phase = .capturingPhoto
+            liveTranscript = prompt
+            lastErrorMessage = nil
+            remoteCommands.updateNowPlaying(statusSubtitle: "Prise de photo…")
+
+            do {
+                let jpegData: Data
+                switch settings.photoSource {
+                case .iphoneCamera:
+                    jpegData = try await cameraCapture.captureRearPhotoJPEG()
+                case .metaGlasses:
+                    jpegData = try await metaGlasses.capturePhotoJPEG()
+                }
+                guard !Task.isCancelled, conversationGeneration == generation else { return }
+
+                try await photoLibrary.savePhotoToLibrary(jpegData)
+                guard !Task.isCancelled, conversationGeneration == generation else { return }
+
+                let confirmation = "Photo enregistrée dans ta galerie."
+                let conversation = ensureActiveConversation(initialPrompt: prompt)
+                appendMessage(role: .user, content: prompt, imageData: jpegData, to: conversation)
+                appendMessage(role: .assistant, content: confirmation, imageData: nil, to: conversation)
+
+                phase = .speaking
+                liveTranscript = confirmation
+                remoteCommands.updateNowPlaying(statusSubtitle: "Maya parle…")
+
+                let elevenKey = keychain.load(.elevenLabsAPIKey)
+                await speechSynthesis.speak(confirmation, settings: settings, elevenLabsAPIKey: elevenKey)
+                guard !Task.isCancelled, conversationGeneration == generation else { return }
+
+                endConversationSilently()
+            } catch {
+                guard !Task.isCancelled, conversationGeneration == generation else { return }
+                let message = error.localizedDescription
+                lastErrorMessage = message
+                await speakErrorAndContinue(message, generation: generation)
+            }
+
         case .photoQuestion(let command, let prompt):
             if settings.soundCuesEnabled {
                 soundCues.playEndOfSpeechTum()
@@ -600,6 +670,8 @@ final class MayaAssistantController: ObservableObject {
                     case .metaGlasses:
                         jpegData = try await metaGlasses.capturePhotoJPEG()
                     }
+                    // Always save newly taken photos to the iPhone Photos gallery.
+                    try? await photoLibrary.savePhotoToLibrary(jpegData)
                 }
                 guard !Task.isCancelled, conversationGeneration == generation else {
                     soundCues.stopThinkingPulse()

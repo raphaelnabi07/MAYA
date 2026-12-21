@@ -7,6 +7,7 @@ enum PhotoCommand: Equatable, Sendable {
 
 enum UserIntent: Equatable, Sendable {
     case closeConversation
+    case takeAndSavePhoto(prompt: String)
     case photoQuestion(command: PhotoCommand, prompt: String)
     case textQuestion(prompt: String)
 }
@@ -14,6 +15,12 @@ enum UserIntent: Equatable, Sendable {
 enum IntentClassifier {
     private static let exactStopPhrases: Set<String> = [
         "stop",
+        "merci",
+        "merci beaucoup",
+        "merci bien",
+        "c est gentil",
+        "c est gentil merci",
+        "merci c est gentil",
         "non merci",
         "c est tout",
         "cest tout",
@@ -66,6 +73,49 @@ enum IntentClassifier {
         "derniere image"
     ]
 
+    private static let pureTakePhotoPhrases: Set<String> = [
+        "prends une photo",
+        "prendre une photo",
+        "prend une photo",
+        "prends moi une photo",
+        "prend moi une photo",
+        "fais une photo",
+        "faire une photo",
+        "fait une photo",
+        "fais moi une photo",
+        "capture une photo",
+        "capturer une photo",
+        "prends photo",
+        "fais photo",
+        "une photo",
+        "photo"
+    ]
+
+    private static let takePhotoLeadingFillers: [String] = [
+        "maya ",
+        "maia ",
+        "ok ",
+        "okay ",
+        "allez ",
+        "est ce que tu peux ",
+        "peux tu ",
+        "tu peux ",
+        "s il te plait ",
+        "s il vous plait ",
+        "stp "
+    ]
+
+    private static let takePhotoTrailingFillers: [String] = [
+        " s il te plait",
+        " s il vous plait",
+        " stp",
+        " maintenant",
+        " vite",
+        " pour moi",
+        " maya",
+        " maia"
+    ]
+
     private static let cameraTriggers: [String] = [
         "devant moi",
         "en face de moi",
@@ -73,6 +123,10 @@ enum IntentClassifier {
         "ce que je regarde",
         "prends une photo",
         "prendre une photo",
+        "prend une photo",
+        "fais une photo",
+        "faire une photo",
+        "capture une photo",
         "regarde autour de moi"
     ]
 
@@ -84,6 +138,10 @@ enum IntentClassifier {
 
         if isStopPhrase(trimmed) {
             return .closeConversation
+        }
+
+        if isPureTakePhotoPhrase(trimmed) {
+            return .takeAndSavePhoto(prompt: trimmed)
         }
 
         let normalized = normalizeForMatching(trimmed)
@@ -131,6 +189,31 @@ enum IntentClassifier {
         }
 
         return false
+    }
+
+    static func isPureTakePhotoPhrase(_ text: String) -> Bool {
+        var normalized = normalizeForMatching(text)
+        guard !normalized.isEmpty else { return false }
+
+        if pureTakePhotoPhrases.contains(normalized) {
+            return true
+        }
+
+        // Strip optional polite leading/trailing fillers (e.g. "tu peux prendre une photo s'il te plaît")
+        var changed = true
+        while changed {
+            changed = false
+            for filler in takePhotoLeadingFillers where normalized.hasPrefix(filler) {
+                normalized = String(normalized.dropFirst(filler.count)).trimmingCharacters(in: .whitespaces)
+                changed = true
+            }
+            for filler in takePhotoTrailingFillers where normalized.hasSuffix(filler) {
+                normalized = String(normalized.dropLast(filler.count)).trimmingCharacters(in: .whitespaces)
+                changed = true
+            }
+        }
+
+        return pureTakePhotoPhrases.contains(normalized)
     }
 
     static func normalizeForMatching(_ text: String) -> String {

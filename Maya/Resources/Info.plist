@@ -61,8 +61,10 @@
 	<string>Maya utilise votre localisation pour la météo locale, les adresses à proximité et les itinéraires.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Maya utilise le microphone de vos lunettes Ray-Ban Meta, de vos AirPods ou de votre iPhone pour vous écouter.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Maya enregistre dans votre photothèque les photos prises à votre demande.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Maya accède à votre photothèque pour lire la dernière photo de votre galerie lorsque vous le demandez.</string>
+	<string>Maya accède à votre photothèque pour lire la dernière photo de votre galerie et enregistrer les photos prises.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
 	<string>Maya accède à vos rappels pour lire vos tâches et en créer à la voix.</string>
 	<key>NSRemindersUsageDescription</key>

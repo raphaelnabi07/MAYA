@@ -111,11 +111,9 @@ final class AudioSessionManager: AudioSessionManaging {
                     return
                 }
                 if type == .ended {
-                    let options = AVAudioSession.InterruptionOptions(rawValue: optionsRaw ?? 0)
-                    if options.contains(.shouldResume) {
-                        try? self.configureAndActivate()
-                        self.onInterruptionEnded?()
-                    }
+                    let _ = AVAudioSession.InterruptionOptions(rawValue: optionsRaw ?? 0)
+                    try? self.configureAndActivate()
+                    self.onInterruptionEnded?()
                 }
             }
         }

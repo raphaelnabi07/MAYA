@@ -9,7 +9,7 @@
 
 ## Fonctionnalités
 
-- **Veille continue sur l'appareil** : écoute en français (`fr-FR`, reconnaissance locale Apple lorsque disponible) et démarre une conversation uniquement à l'écoute du mot d'éveil **« Maya »**.
+- **Veille continue automatique dès l'ouverture (v2.2)** : la veille s'active automatiquement dès le lancement de l'application (et reste active en continu), sauf si tu la coupes manuellement via **Veille OFF** ou *« Dis Siri, désactive Maya »*. Elle écoute en français (`fr-FR`, sur l'appareil) et démarre une conversation au mot d'éveil **« Maya »**.
 - **Demande directe, mot de fin « point » & sons de retour (v2.1)** :
   - Si ta demande suit « Maya » dans la même phrase (*« Maya, quel temps fait-il ? »*), elle part directement à l'IA après **1,8 s** de silence.
   - Termine ta phrase par **« point »** (*« Maya, quelle heure est-il point »*) pour déclencher le traitement **quasi instantanément** (~0,35 s) sans attendre les 1,8 s.
@@ -19,12 +19,13 @@
 - **Boucle conversationnelle courte, directe & mise en pause** :
   - Maya répond de façon **courte et directe** (1 à 2 phrases orales, sauf si tu demandes des détails).
   - Si la réponse de l'IA ne se termine pas par `?`, Maya demande *« Tu veux répondre ? »* ; si l'IA pose une question (`?`), elle t'écoute directement.
-  - Dire **« merci Maya »**, **« en pause »**, **« stop »**, **« non merci »** ou **« c'est tout »** met Maya en pause avec un léger signal sonore et la replace en veille.
+  - Dire **« merci »**, **« merci Maya »**, **« en pause »**, **« stop »**, **« non merci »** ou **« c'est tout »** met Maya en pause avec un léger signal sonore et la replace en veille en attendant ton prochain *« Maya… »*.
 - **Mémoire inter-sessions (v2.1)** :
   - Maya se souvient du fil de la conversation en cours, injecte automatiquement tes **5 dernières requêtes** dans son contexte, et dispose d'une **mémoire longue durée** (*« Maya, retiens que je prends mon café sans sucre »*), consultable et supprimable dans l'onglet **Notes → Mémoire**.
-- **Commandes photo** :
+- **Commandes photo & sauvegarde automatique dans la galerie (v2.2)** :
+  - **Prise de photo directe** (*« Maya, prends une photo »*, *« fais une photo »*) : prend la photo (caméra arrière iPhone ou lunettes Ray-Ban Meta), l'enregistre automatiquement dans ta **galerie Photos iPhone** et confirme *« Photo enregistrée dans ta galerie. »*.
   - **Galerie** (*« analyse la dernière photo de ma galerie »*) : lit la dernière image via PhotoKit, la redimensionne à **1280 px max (JPEG)** et l'envoie à l'IA avec ta question.
-  - **Caméra en direct** (*« qu'est-ce qu'il y a devant moi / en face de moi ? »*) : prend une photo via la **caméra arrière de l'iPhone** (par défaut, appli au premier plan) ou via la **caméra des lunettes Ray-Ban Meta** (variante `project-glasses.yml` avec le SDK Meta Wearables DAT).
+  - **Caméra en direct avec analyse** (*« qu'est-ce qu'il y a devant moi / en face de moi ? »*) : prend une photo, l'**enregistre aussi dans ta galerie Photos** et l'envoie à Gemini pour l'analyser.
 - **Contrôle sur la branche des lunettes** : un tap sur la branche des lunettes (commandes média lecture/pause/suivant/précédent via `MPRemoteCommandCenter`) ou sur le gros bouton micro lance ou coupe instantanément la conversation.
 - **Audio & arrière-plan** : `AVAudioSession` en `playAndRecord` (`allowBluetooth`, `allowBluetoothA2DP`, `defaultToSpeaker`) + boucle audio silencieuse pour rester active en arrière-plan.
 - **Siri (App Intents)** :
