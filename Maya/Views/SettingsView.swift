@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
@@ -8,6 +9,8 @@ struct SettingsView: View {
     @State private var vertexKeyInput: String = ""
     @State private var elevenLabsKeyInput: String = ""
     @State private var savedBanner: String?
+    @State private var vertexTestResult: String?
+    @State private var isTestingVertex = false
 
     @State private var appleVoices: [AppleVoiceOption] = []
     @State private var elevenLabsVoices: [ElevenLabsVoice] = []
@@ -102,12 +105,7 @@ struct SettingsView: View {
 
     private var apiKeysSection: some View {
         Section {
-            keyRow(
-                title: "Clé API Vertex AI (Google Cloud)",
-                placeholder: "AQ.… ou AIza…",
-                text: $vertexKeyInput,
-                keychainKey: .vertexAPIKey
-            )
+            vertexCredentialRow
 
             keyRow(
                 title: "Clé API ElevenLabs (voix, optionnelle)",
@@ -124,9 +122,87 @@ struct SettingsView: View {
         } header: {
             Text("Clés API (Keychain chiffré)")
         } footer: {
-            Text("Les clés sont stockées uniquement dans le Keychain chiffré de ton iPhone et jamais dans le code source.")
+            Text("Pour Vertex AI, colle de préférence le contenu complet du fichier JSON d'un Compte de Service Google Cloud (avec le rôle Vertex AI User) via le bouton « Coller JSON » — zéro erreur 403 et zéro prépayé.")
         }
         .listRowBackground(Color.mayaCard)
+    }
+
+    private var vertexCredentialRow: some View {
+        let stored = controller.keychain.load(.vertexAPIKey)
+        let serviceAccount = stored.flatMap { GoogleServiceAccountCredentials.parse(from: $0) }
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Vertex AI (JSON Compte de Service ou Clé API)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if serviceAccount != nil {
+                    Text("JSON OAuth2")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Color.mayaCyan)
+                } else if stored != nil {
+                    Text("Clé API")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Color.mayaCyan)
+                }
+            }
+
+            if let sa = serviceAccount {
+                Text("Projet : \(sa.projectID) · \(sa.clientEmail)")
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(Color.mayaCyan.opacity(0.9))
+                    .lineLimit(2)
+            }
+
+            HStack {
+                SecureField("Clé API ou coller JSON…", text: $vertexKeyInput)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .font(.callout.monospaced())
+
+                Button("Enregistrer") {
+                    saveKey(vertexKeyInput, for: .vertexAPIKey, label: "Identifiant Vertex AI")
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color.mayaCyan)
+                .foregroundStyle(Color.mayaBackground)
+                .controlSize(.small)
+            }
+
+            HStack(spacing: 10) {
+                Button {
+                    pasteVertexFromClipboard()
+                } label: {
+                    Label("Coller JSON", systemImage: "doc.on.clipboard")
+                }
+                .buttonStyle(.bordered)
+                .tint(Color.mayaCyan)
+                .controlSize(.small)
+
+                Button {
+                    Task { await testVertexConnection() }
+                } label: {
+                    HStack(spacing: 5) {
+                        if isTestingVertex {
+                            ProgressView().controlSize(.mini).tint(Color.mayaCyan)
+                        }
+                        Text(isTestingVertex ? "Test…" : "Tester la connexion")
+                    }
+                }
+                .buttonStyle(.bordered)
+                .tint(Color.mayaCyan)
+                .controlSize(.small)
+                .disabled(isTestingVertex)
+            }
+
+            if let vertexTestResult {
+                Text(vertexTestResult)
+                    .font(.caption)
+                    .foregroundStyle(vertexTestResult.hasPrefix("OK") ? Color.mayaCyan : .orange)
+            }
+        }
+        .padding(.vertical, 2)
     }
 
     private var capabilitiesAndFitbitSection: some View {
@@ -415,6 +491,47 @@ struct SettingsView: View {
         elevenLabsKeyInput = controller.keychain.load(.elevenLabsAPIKey) ?? ""
         appleVoices = SpeechSynthesisService.availableFrenchAppleVoices()
         isFitbitConnected = controller.fitbitService.isConnected
+    }
+
+    private func pasteVertexFromClipboard() {
+        guard let pasted = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !pasted.isEmpty else {
+            vertexTestResult = "Le presse-papiers est vide."
+            return
+        }
+        vertexKeyInput = pasted
+        if let sa = GoogleServiceAccountCredentials.parse(from: pasted) {
+            saveKey(pasted, for: .vertexAPIKey, label: "Compte de service (\(sa.projectID))")
+            vertexTestResult = nil
+        } else {
+            saveKey(pasted, for: .vertexAPIKey, label: "Clé API Vertex AI")
+            vertexTestResult = nil
+        }
+    }
+
+    private func testVertexConnection() async {
+        isTestingVertex = true
+        vertexTestResult = nil
+        let credential = controller.keychain.load(.vertexAPIKey) ?? vertexKeyInput
+        let config = AIRequestConfig(
+            model: settings.vertexModel,
+            fallbackEnabled: settings.vertexFallbackEnabled,
+            fallbackModel: settings.vertexFallbackModel,
+            apiKey: credential,
+            userFirstName: settings.userFirstName,
+            webSearchEnabled: false,
+            toolsEnabled: false
+        )
+        do {
+            let reply = try await controller.aiService.generateReply(
+                history: [AIChatTurn(role: .user, text: "Réponds simplement : Connexion réussie.")],
+                config: config
+            )
+            vertexTestResult = "OK (\(reply.usedModel)) : \(reply.text)"
+        } catch {
+            vertexTestResult = error.localizedDescription
+        }
+        isTestingVertex = false
     }
 
     private func connectFitbit() async {

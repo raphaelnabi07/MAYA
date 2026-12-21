@@ -68,13 +68,14 @@ enum AIServiceError: LocalizedError, Equatable {
         case .invalidURL:
             return "URL de l'API Vertex AI invalide."
         case .httpError(let statusCode, let message):
+            let cleanMsg = message.trimmingCharacters(in: .whitespacesAndNewlines)
             if statusCode == 401 || statusCode == 403 {
-                return "Clé API Vertex AI refusée (erreur \(statusCode)). Vérifie ta clé dans les Réglages."
+                return "Accès Vertex AI refusé (\(statusCode)) : \(cleanMsg.isEmpty ? "vérifie ta clé ou ton JSON de compte de service." : cleanMsg)"
             }
             if statusCode == 404 {
-                return "Modèle Vertex AI introuvable (erreur 404). Vérifie le nom du modèle dans les Réglages."
+                return "Modèle Vertex AI introuvable (404) : \(cleanMsg)"
             }
-            return "Erreur Vertex AI (\(statusCode)) : \(message)"
+            return "Erreur Vertex AI (\(statusCode)) : \(cleanMsg)"
         case .quotaExceeded(let model):
             return "Quota atteint sur \(model) (erreur 429). Réessaie plus tard ou vérifie le modèle de secours."
         case .emptyResponse:
@@ -100,10 +101,12 @@ extension AIServiceProviding {
 
 final class AIService: AIServiceProviding, @unchecked Sendable {
     private let session: URLSession
+    private let serviceAccountAuth: GoogleServiceAccountAuth
     private let maxToolRounds = 5
 
     init(session: URLSession = .shared) {
         self.session = session
+        self.serviceAccountAuth = GoogleServiceAccountAuth(session: session)
     }
 
     func generateReply(
@@ -303,8 +306,27 @@ final class AIService: AIServiceProviding, @unchecked Sendable {
         tools: [[String: Any]]?
     ) async throws -> [String: Any] {
         let encodedModel = model.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? model
-        guard let url = URL(string: "https://aiplatform.googleapis.com/v1/publishers/google/models/\(encodedModel):generateContent") else {
-            throw AIServiceError.invalidURL
+
+        let url: URL
+        let authHeaderName: String
+        let authHeaderValue: String
+
+        if let serviceAccount = GoogleServiceAccountCredentials.parse(from: apiKey) {
+            let encodedProject = serviceAccount.projectID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? serviceAccount.projectID
+            guard let saURL = URL(string: "https://aiplatform.googleapis.com/v1/projects/\(encodedProject)/locations/global/publishers/google/models/\(encodedModel):generateContent") else {
+                throw AIServiceError.invalidURL
+            }
+            let bearerToken = try await serviceAccountAuth.accessToken(for: serviceAccount)
+            url = saURL
+            authHeaderName = "Authorization"
+            authHeaderValue = "Bearer \(bearerToken)"
+        } else {
+            guard let keyURL = URL(string: "https://aiplatform.googleapis.com/v1/publishers/google/models/\(encodedModel):generateContent") else {
+                throw AIServiceError.invalidURL
+            }
+            url = keyURL
+            authHeaderName = "x-goog-api-key"
+            authHeaderValue = apiKey
         }
 
         var payload: [String: Any] = [
@@ -326,7 +348,7 @@ final class AIService: AIServiceProviding, @unchecked Sendable {
         request.httpMethod = "POST"
         request.timeoutInterval = 30
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
+        request.setValue(authHeaderValue, forHTTPHeaderField: authHeaderName)
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
         let (data, response) = try await session.data(for: request)
