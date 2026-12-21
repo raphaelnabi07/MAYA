@@ -35,12 +35,12 @@ struct NotesView: View {
                     }
                 }
             }
-            .navigationTitle(selectedTab == 0 ? "Notes Maya" : "Mémoire Maya")
+            .navigationTitle("Notes & Mémoire")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Fermer") { dismiss() }
-                        .foregroundStyle(Color.mayaCyan)
+                        .foregroundStyle(Color.mayaAccent)
                 }
                 if selectedTab == 0 {
                     ToolbarItem(placement: .topBarTrailing) {
@@ -49,8 +49,8 @@ struct NotesView: View {
                             newBody = ""
                             showingNewNote = true
                         } label: {
-                            Image(systemName: "plus.circle.fill")
-                                .foregroundStyle(Color.mayaCyan)
+                            Image(systemName: "plus")
+                                .foregroundStyle(Color.mayaAccent)
                         }
                         .accessibilityLabel("Nouvelle note")
                     }
@@ -65,15 +65,15 @@ struct NotesView: View {
     @ViewBuilder
     private var notesTabContent: some View {
         if notes.isEmpty {
-            VStack(spacing: 12) {
+            VStack(spacing: 10) {
                 Spacer()
-                Image(systemName: "note.text")
-                    .font(.system(size: 38))
-                    .foregroundStyle(Color.mayaCyan.opacity(0.75))
+                Image(systemName: "doc.text")
+                    .font(.system(size: 32, weight: .light))
+                    .foregroundStyle(.secondary)
                 Text("Aucune note")
                     .font(.headline)
-                    .foregroundStyle(.white)
-                Text("Dis « Maya, note que je dois acheter du café » ou ajoute une note ici.")
+                    .foregroundStyle(.primary)
+                Text("Dites « Maya, note que je dois acheter du café » ou appuyez sur + en haut à droite.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -83,22 +83,23 @@ struct NotesView: View {
         } else {
             List {
                 ForEach(notes) { note in
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 5) {
                         HStack {
                             Text(note.title)
                                 .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(.primary)
                             Spacer()
                             Text(note.updatedAt, format: .dateTime.day().month(.abbreviated).hour().minute())
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
+                                .monospacedDigit()
                         }
                         Text(note.body)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(4)
                     }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 3)
                     .listRowBackground(Color.mayaCard)
                     .listRowSeparatorTint(Color.mayaCardBorder)
                 }
@@ -112,15 +113,15 @@ struct NotesView: View {
     @ViewBuilder
     private var memoriesTabContent: some View {
         if memories.isEmpty {
-            VStack(spacing: 12) {
+            VStack(spacing: 10) {
                 Spacer()
                 Image(systemName: "brain.head.profile")
-                    .font(.system(size: 38))
-                    .foregroundStyle(Color.mayaCyan.opacity(0.75))
+                    .font(.system(size: 32, weight: .light))
+                    .foregroundStyle(.secondary)
                 Text("Aucun souvenir enregistré")
                     .font(.headline)
-                    .foregroundStyle(.white)
-                Text("Dis « Maya, retiens que je prends mon café sans sucre » pour que Maya s'en souvienne dans toutes tes futures conversations.")
+                    .foregroundStyle(.primary)
+                Text("Dites « Maya, retiens que je prends mon café sans sucre » pour mémoriser durablement un fait.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -129,20 +130,25 @@ struct NotesView: View {
             }
         } else {
             List {
-                ForEach(memories) { memory in
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(memory.fact)
-                            .font(.subheadline)
-                            .foregroundStyle(.white)
-                        Text(memory.createdAt, format: .dateTime.day().month(.abbreviated).year().hour().minute())
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                Section {
+                    ForEach(memories) { memory in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(memory.fact)
+                                .font(.subheadline)
+                                .foregroundStyle(.primary)
+                            Text(memory.createdAt, format: .dateTime.day().month(.abbreviated).year().hour().minute())
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                        .padding(.vertical, 3)
+                        .listRowBackground(Color.mayaCard)
+                        .listRowSeparatorTint(Color.mayaCardBorder)
                     }
-                    .padding(.vertical, 4)
-                    .listRowBackground(Color.mayaCard)
-                    .listRowSeparatorTint(Color.mayaCardBorder)
+                    .onDelete(perform: deleteMemories)
+                } footer: {
+                    Text("Balayez vers la gauche pour supprimer un souvenir.")
                 }
-                .onDelete(perform: deleteMemories)
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
@@ -179,11 +185,10 @@ struct NotesView: View {
                         try? modelContext.save()
                         showingNewNote = false
                     }
-                    .foregroundStyle(Color.mayaCyan)
+                    .foregroundStyle(Color.mayaAccent)
                 }
             }
         }
-        .preferredColorScheme(.dark)
     }
 
     private func deleteNotes(at offsets: IndexSet) {

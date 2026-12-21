@@ -29,6 +29,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                appearanceSection
                 profileSection
                 aiModelSection
                 apiKeysSection
@@ -46,7 +47,7 @@ struct SettingsView: View {
                     Button("Fermer") {
                         dismiss()
                     }
-                    .foregroundStyle(Color.mayaCyan)
+                    .foregroundStyle(Color.mayaAccent)
                 }
             }
             .onAppear {
@@ -56,6 +57,20 @@ struct SettingsView: View {
     }
 
     // MARK: - Sections
+
+    private var appearanceSection: some View {
+        Section {
+            Picker("Thème", selection: $settings.themeMode) {
+                ForEach(AppThemeMode.allCases) { mode in
+                    Text(mode.displayName).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+        } header: {
+            Text("Apparence")
+        }
+        .listRowBackground(Color.mayaCard)
+    }
 
     private var profileSection: some View {
         Section {
@@ -165,8 +180,8 @@ struct SettingsView: View {
                     saveKey(vertexKeyInput, for: .vertexAPIKey, label: "Identifiant Vertex AI")
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(Color.mayaCyan)
-                .foregroundStyle(Color.mayaBackground)
+                .tint(Color.mayaAccent)
+                .foregroundStyle(.white)
                 .controlSize(.small)
             }
 
@@ -240,8 +255,8 @@ struct SettingsView: View {
                             Task { await testFitbitConnection() }
                         }
                         .buttonStyle(.borderedProminent)
-                        .tint(Color.mayaCyan)
-                        .foregroundStyle(Color.mayaBackground)
+                        .tint(Color.mayaAccent)
+                        .foregroundStyle(.white)
                         .controlSize(.small)
 
                         Button("Déconnecter", role: .destructive) {
@@ -260,8 +275,8 @@ struct SettingsView: View {
                             }
                         }
                         .buttonStyle(.borderedProminent)
-                        .tint(Color.mayaCyan)
-                        .foregroundStyle(Color.mayaBackground)
+                        .tint(Color.mayaAccent)
+                        .foregroundStyle(.white)
                         .controlSize(.small)
                         .disabled(isConnectingFitbit)
                     }
@@ -409,18 +424,18 @@ struct SettingsView: View {
             } label: {
                 HStack {
                     Spacer()
-                    Label("Tester la voix", systemImage: "speaker.wave.2.fill")
+                    Label("Tester la voix", systemImage: "speaker.wave.2")
                         .font(.subheadline.weight(.semibold))
                     Spacer()
                 }
                 .padding(.vertical, 6)
             }
-            .foregroundStyle(Color.mayaBackground)
-            .listRowBackground(Color.mayaCyan)
+            .foregroundStyle(.white)
+            .listRowBackground(Color.mayaAccent)
         } header: {
             Text("Voix")
         } footer: {
-            Text("Les voix Apple françaises sont triées par qualité (Premium > Améliorée > Standard). Si ElevenLabs échoue ou n'a plus de crédit, Maya bascule automatiquement sur ta voix Apple.")
+            Text("Les voix Apple françaises sont triées par qualité (Premium > Améliorée > Standard). Dès que tes crédits ElevenLabs sont épuisés, Maya bascule instantanément sur ta voix Apple gratuite.")
         }
         .listRowBackground(Color.mayaCard)
     }
@@ -436,9 +451,17 @@ struct SettingsView: View {
 
                 Divider().padding(.vertical, 4)
 
-                Label("« Dis Siri, désactive Maya »", systemImage: "mic.slash.circle.fill")
+                Label("« Dis Siri, désactive Maya »", systemImage: "mic.slash.circle")
                     .foregroundStyle(.orange)
                 Text("Coupe le micro, la veille et la session audio sans ouvrir l'application.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                Divider().padding(.vertical, 4)
+
+                Label("« Maya, désactive-toi »", systemImage: "power")
+                    .foregroundStyle(.red)
+                Text("À voix haute : coupe le micro et ferme complètement l'application.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -479,8 +502,8 @@ struct SettingsView: View {
                     saveKey(text.wrappedValue, for: keychainKey, label: title)
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(Color.mayaCyan)
-                .foregroundStyle(Color.mayaBackground)
+                .tint(Color.mayaAccent)
+                .foregroundStyle(.white)
                 .controlSize(.small)
             }
         }
@@ -566,6 +589,9 @@ struct SettingsView: View {
     private func saveKey(_ value: String, for key: KeychainKey, label: String) {
         do {
             try controller.keychain.save(value, for: key)
+            if key == .elevenLabsAPIKey {
+                controller.speechSynthesis.resetElevenLabsQuotaCooldown()
+            }
             savedBanner = value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 ? "\(label) supprimée du Keychain."
                 : "\(label) enregistrée dans le Keychain."

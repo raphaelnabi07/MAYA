@@ -25,6 +25,9 @@ enum WakeWordDetector {
     static let contextualHints: [String] = [
         "Maya",
         "Maïa",
+        "désactive-toi",
+        "Maya désactive-toi",
+        "éteins-toi",
         "point",
         "merci",
         "merci Maya",

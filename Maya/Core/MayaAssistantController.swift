@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 import SwiftData
+import UIKit
 
 @MainActor
 final class MayaAssistantController: ObservableObject {
@@ -32,6 +33,7 @@ final class MayaAssistantController: ObservableObject {
     let fitbitService: FitbitProviding
     let toolsExecutor: MayaToolsExecuting
     let soundCues: SoundCuePlaying
+    private let terminateApp: @MainActor () -> Void
 
     private var modelContext: ModelContext?
 
@@ -69,6 +71,7 @@ final class MayaAssistantController: ObservableObject {
         fitbitService: FitbitProviding? = nil,
         toolsExecutor: MayaToolsExecuting? = nil,
         soundCues: SoundCuePlaying? = nil,
+        terminateApp: (@MainActor () -> Void)? = nil,
         endOfUtteranceSilence: TimeInterval = 1.8,
         spokenPointConfirmDelay: TimeInterval = 0.35,
         inactivityTimeout: TimeInterval = 10.0,
@@ -99,6 +102,12 @@ final class MayaAssistantController: ObservableObject {
             audioRouteProvider: { resolvedAudio.currentRoute.summary }
         )
         self.soundCues = soundCues ?? SoundCueManager()
+        self.terminateApp = terminateApp ?? {
+            UIApplication.shared.perform(NSSelectorFromString("suspend"))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                exit(0)
+            }
+        }
         self.endOfUtteranceSilence = endOfUtteranceSilence
         self.spokenPointConfirmDelay = spokenPointConfirmDelay
         self.inactivityTimeout = inactivityTimeout
@@ -219,6 +228,7 @@ final class MayaAssistantController: ObservableObject {
 
     /// Tests the currently configured voice from Settings.
     func testCurrentVoice() {
+        speechSynthesis.resetElevenLabsQuotaCooldown()
         let wasStandby = isStandbyEnabled && phase == .standby
         if wasStandby {
             cancelAllTasksAndStopListening()
@@ -308,7 +318,7 @@ final class MayaAssistantController: ObservableObject {
             return
         }
 
-        // Fast submission when the user says "point" at the end of their sentence.
+        // Fast submission when the user says "point" or a direct shutdown phrase after "Maya".
         if match.hasPrompt {
             let pointResult = EndOfSpeechDetector.detectSpokenPoint(in: match.remainingPrompt)
             if pointResult.triggered {
@@ -317,6 +327,16 @@ final class MayaAssistantController: ObservableObject {
                     remainingPrompt: pointResult.cleanedText
                 )
                 liveTranscript = pointResult.cleanedText
+                if isFinal || spokenPointConfirmDelay <= 0 {
+                    commitPendingWakeWord()
+                } else {
+                    scheduleStandbyWakeSilenceTimer(for: sessionID, delay: spokenPointConfirmDelay)
+                }
+                return
+            }
+
+            if IntentClassifier.isShutdownPhrase(match.remainingPrompt) {
+                pendingWakeMatch = match
                 if isFinal || spokenPointConfirmDelay <= 0 {
                     commitPendingWakeWord()
                 } else {
@@ -599,6 +619,17 @@ final class MayaAssistantController: ObservableObject {
         let intent = IntentClassifier.classify(rawText)
 
         switch intent {
+        case .shutdownApp:
+            soundCues.stopThinkingPulse()
+            phase = .speaking
+            liveTranscript = "À bientôt."
+            remoteCommands.updateNowPlaying(statusSubtitle: "Extinction de Maya…")
+            let elevenKey = keychain.load(.elevenLabsAPIKey)
+            await speechSynthesis.speak("À bientôt.", settings: settings, elevenLabsAPIKey: elevenKey)
+            guard !Task.isCancelled, conversationGeneration == generation else { return }
+            shutdownApplicationCleanly()
+            return
+
         case .closeConversation:
             if settings.soundCuesEnabled {
                 soundCues.playPauseCue()
@@ -807,6 +838,26 @@ final class MayaAssistantController: ObservableObject {
             phase = .idle
             remoteCommands.deactivate()
         }
+    }
+
+    /// Cleanly tears down audio, mic, and standby, persists data, and exits the sideloaded app.
+    /// Keeps `standbyManuallyDisabled = false` so auto-standby resumes the next time the user opens Maya.
+    private func shutdownApplicationCleanly() {
+        conversationGeneration = UUID()
+        isStandbyEnabled = false
+        cancelAllTasksAndStopListening()
+        soundCues.stopThinkingPulse()
+        speechSynthesis.stop()
+        remoteCommands.deactivate()
+        audioSession.deactivate()
+        activeConversation = nil
+        activeToolLabel = nil
+        pendingWakeMatch = nil
+        currentCommandTranscript = ""
+        liveTranscript = ""
+        phase = .idle
+        try? modelContext?.save()
+        terminateApp()
     }
 
     private func restartCurrentListeningAfterRouteChange() {

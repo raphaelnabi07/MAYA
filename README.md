@@ -20,6 +20,11 @@
   - Maya répond de façon **courte et directe** (1 à 2 phrases orales, sauf si tu demandes des détails).
   - Si la réponse de l'IA ne se termine pas par `?`, Maya demande *« Tu veux répondre ? »* ; si l'IA pose une question (`?`), elle t'écoute directement.
   - Dire **« merci »**, **« merci Maya »**, **« en pause »**, **« stop »**, **« non merci »** ou **« c'est tout »** met Maya en pause avec un léger signal sonore et la replace en veille en attendant ton prochain *« Maya… »*.
+  - Dire **« Maya, désactive-toi »** coupe proprement le micro, la session audio et ferme complètement l'application (la veille se réactivera automatiquement à la prochaine ouverture).
+- **Interface iOS native Obsidian Voice (v3.0)** :
+  - Design épuré, sobre et sans emoji (100 % SF Symbols & typographie iPhone), avec sélecteur de thème **Sombre / Clair / Système** dans les Réglages.
+  - Accès rapide en haut à droite vers **Notes & Mémoire**, **Commandes & Usages** (guide complet de tout ce qu'on peut demander à Maya) et **Réglages**.
+  - Basculement instantané d'**ElevenLabs** vers ta **voix Apple gratuite** dès que les crédits tombent à zéro.
 - **Mémoire inter-sessions (v2.1)** :
   - Maya se souvient du fil de la conversation en cours, injecte automatiquement tes **5 dernières requêtes** dans son contexte, et dispose d'une **mémoire longue durée** (*« Maya, retiens que je prends mon café sans sucre »*), consultable et supprimable dans l'onglet **Notes → Mémoire**.
 - **Commandes photo & sauvegarde automatique dans la galerie (v2.2)** :

@@ -1,5 +1,30 @@
 import Foundation
 import Combine
+import SwiftUI
+
+enum AppThemeMode: String, CaseIterable, Identifiable, Codable, Sendable {
+    case dark
+    case light
+    case system
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .dark: return "Sombre"
+        case .light: return "Clair"
+        case .system: return "Système"
+        }
+    }
+
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .dark: return .dark
+        case .light: return .light
+        case .system: return nil
+        }
+    }
+}
 
 enum PhotoSource: String, CaseIterable, Identifiable, Codable, Sendable {
     case iphoneCamera
@@ -76,6 +101,7 @@ final class AppSettings: ObservableObject {
         static let fitbitClientID = "maya.fitbitClientID"
         static let soundCuesEnabled = "maya.soundCuesEnabled"
         static let standbyManuallyDisabled = "maya.standbyManuallyDisabled"
+        static let themeMode = "maya.themeMode"
     }
 
     private let defaults: UserDefaults
@@ -140,6 +166,10 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(standbyManuallyDisabled, forKey: Keys.standbyManuallyDisabled) }
     }
 
+    @Published var themeMode: AppThemeMode {
+        didSet { defaults.set(themeMode.rawValue, forKey: Keys.themeMode) }
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         self.userFirstName = defaults.string(forKey: Keys.userFirstName) ?? ""
@@ -170,6 +200,7 @@ final class AppSettings: ObservableObject {
             self.soundCuesEnabled = defaults.bool(forKey: Keys.soundCuesEnabled)
         }
         self.standbyManuallyDisabled = defaults.bool(forKey: Keys.standbyManuallyDisabled)
+        self.themeMode = AppThemeMode(rawValue: defaults.string(forKey: Keys.themeMode) ?? "") ?? .dark
     }
 
     var greetingPrompt: String {

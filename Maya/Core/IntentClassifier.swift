@@ -6,6 +6,7 @@ enum PhotoCommand: Equatable, Sendable {
 }
 
 enum UserIntent: Equatable, Sendable {
+    case shutdownApp
     case closeConversation
     case takeAndSavePhoto(prompt: String)
     case photoQuestion(command: PhotoCommand, prompt: String)
@@ -13,6 +14,46 @@ enum UserIntent: Equatable, Sendable {
 }
 
 enum IntentClassifier {
+    private static let exactShutdownPhrases: Set<String> = [
+        "desactive toi",
+        "desactives toi",
+        "desactive maya",
+        "desactives maya",
+        "eteins toi",
+        "eteint toi",
+        "eteins maya",
+        "eteint maya",
+        "ferme toi",
+        "fermes toi",
+        "ferme l appli",
+        "ferme l application",
+        "ferme maya",
+        "quitte l appli",
+        "quitte l application",
+        "quitte maya",
+        "arrete toi completement"
+    ]
+
+    private static let shutdownLeadingFillers: [String] = [
+        "maya ",
+        "maia ",
+        "ok ",
+        "okay ",
+        "bon ",
+        "s il te plait ",
+        "stp "
+    ]
+
+    private static let shutdownTrailingFillers: [String] = [
+        " s il te plait",
+        " s il vous plait",
+        " stp",
+        " maintenant",
+        " completement",
+        " maya",
+        " maia"
+    ]
+
     private static let exactStopPhrases: Set<String> = [
         "stop",
         "merci",
@@ -136,6 +177,10 @@ enum IntentClassifier {
             return .textQuestion(prompt: "")
         }
 
+        if isShutdownPhrase(trimmed) {
+            return .shutdownApp
+        }
+
         if isStopPhrase(trimmed) {
             return .closeConversation
         }
@@ -189,6 +234,30 @@ enum IntentClassifier {
         }
 
         return false
+    }
+
+    static func isShutdownPhrase(_ text: String) -> Bool {
+        var normalized = normalizeForMatching(text)
+        guard !normalized.isEmpty else { return false }
+
+        if exactShutdownPhrases.contains(normalized) {
+            return true
+        }
+
+        var changed = true
+        while changed {
+            changed = false
+            for filler in shutdownLeadingFillers where normalized.hasPrefix(filler) {
+                normalized = String(normalized.dropFirst(filler.count)).trimmingCharacters(in: .whitespaces)
+                changed = true
+            }
+            for filler in shutdownTrailingFillers where normalized.hasSuffix(filler) {
+                normalized = String(normalized.dropLast(filler.count)).trimmingCharacters(in: .whitespaces)
+                changed = true
+            }
+        }
+
+        return exactShutdownPhrases.contains(normalized)
     }
 
     static func isPureTakePhotoPhrase(_ text: String) -> Bool {

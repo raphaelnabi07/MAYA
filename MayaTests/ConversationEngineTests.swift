@@ -17,6 +17,7 @@ final class ConversationEngineTests: XCTestCase {
     private var camera: MockCameraCapture!
     private var glasses: MockMetaGlasses!
     private var soundCues: MockSoundCues!
+    private var terminateCount = 0
     private var container: ModelContainer!
     private var controller: MayaAssistantController!
 
@@ -40,6 +41,7 @@ final class ConversationEngineTests: XCTestCase {
         camera = MockCameraCapture()
         glasses = MockMetaGlasses()
         soundCues = MockSoundCues()
+        terminateCount = 0
 
         let schema = Schema([Conversation.self, Message.self, MayaNote.self, MayaMemory.self])
         let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
@@ -57,6 +59,9 @@ final class ConversationEngineTests: XCTestCase {
             cameraCapture: camera,
             metaGlasses: glasses,
             soundCues: soundCues,
+            terminateApp: { [weak self] in
+                self?.terminateCount += 1
+            },
             endOfUtteranceSilence: 0.08,
             spokenPointConfirmDelay: 0.01,
             inactivityTimeout: 0.25,
@@ -296,6 +301,24 @@ final class ConversationEngineTests: XCTestCase {
         try await Task.sleep(nanoseconds: 80_000_000)
         XCTAssertEqual(controller.phase, .standby)
         XCTAssertEqual(tts.spokenTexts.count, spokenBeforeMerci)
+    }
+
+    @MainActor
+    func testMayaDesactiveToiShutsDownCleanlyAndKeepsAutoStandbyForNextLaunch() async throws {
+        try setUpHarness()
+        defer { tearDownHarness() }
+
+        await controller.activateStandby()
+        XCTAssertEqual(controller.phase, .standby)
+
+        speech.emitTranscript("Maya désactive-toi", isFinal: true)
+        try await waitUntil { self.terminateCount == 1 }
+
+        XCTAssertEqual(tts.spokenTexts, ["À bientôt."])
+        XCTAssertFalse(controller.isStandbyEnabled)
+        XCTAssertEqual(controller.phase, .idle)
+        XCTAssertFalse(audio.isActive)
+        XCTAssertFalse(settings.standbyManuallyDisabled, "Next manual launch should auto-enable standby again")
     }
 
     @MainActor

@@ -36,9 +36,16 @@ struct ElevenLabsVoice: Identifiable, Hashable, Codable, Sendable {
 
 @MainActor
 protocol SpeechSynthesisProviding: AnyObject {
+    var isUsingAppleFallbackForQuota: Bool { get }
     func speak(_ text: String, settings: AppSettings, elevenLabsAPIKey: String?) async
     func stop()
     func fetchElevenLabsVoices(apiKey: String) async throws -> [ElevenLabsVoice]
+    func resetElevenLabsQuotaCooldown()
+}
+
+extension SpeechSynthesisProviding {
+    var isUsingAppleFallbackForQuota: Bool { false }
+    func resetElevenLabsQuotaCooldown() {}
 }
 
 @MainActor
@@ -49,6 +56,18 @@ final class SpeechSynthesisService: NSObject, SpeechSynthesisProviding {
     private var audioPlayer: AVAudioPlayer?
     private var appleContinuation: CheckedContinuation<Void, Never>?
     private var playerContinuation: CheckedContinuation<Void, Never>?
+
+    private var elevenLabsQuotaExhaustedUntil: Date?
+    private var lastElevenLabsKeyUsed: String?
+
+    var isUsingAppleFallbackForQuota: Bool {
+        guard let until = elevenLabsQuotaExhaustedUntil else { return false }
+        return Date() < until
+    }
+
+    func resetElevenLabsQuotaCooldown() {
+        elevenLabsQuotaExhaustedUntil = nil
+    }
 
     init(urlSession: URLSession = .shared) {
         self.urlSession = urlSession
@@ -143,15 +162,27 @@ final class SpeechSynthesisService: NSObject, SpeechSynthesisProviding {
            let apiKey = elevenLabsAPIKey?.trimmingCharacters(in: .whitespacesAndNewlines),
            !apiKey.isEmpty,
            !settings.elevenLabsVoiceID.isEmpty {
-            let succeeded = await speakWithElevenLabs(
-                text: cleaned,
-                voiceID: settings.elevenLabsVoiceID,
-                apiKey: apiKey
-            )
-            if succeeded {
-                return
+            if lastElevenLabsKeyUsed != apiKey {
+                lastElevenLabsKeyUsed = apiKey
+                elevenLabsQuotaExhaustedUntil = nil
             }
-            // Automatic fallback to Apple voice if ElevenLabs fails or quota is reached.
+
+            if !isUsingAppleFallbackForQuota {
+                let outcome = await speakWithElevenLabs(
+                    text: cleaned,
+                    voiceID: settings.elevenLabsVoiceID,
+                    apiKey: apiKey
+                )
+                switch outcome {
+                case .played:
+                    return
+                case .quotaExhausted:
+                    // Immediately switch to free Apple voice for subsequent turns with zero extra latency.
+                    elevenLabsQuotaExhaustedUntil = Date().addingTimeInterval(3600)
+                case .failed:
+                    break
+                }
+            }
         }
 
         await speakWithAppleVoice(
@@ -194,10 +225,16 @@ final class SpeechSynthesisService: NSObject, SpeechSynthesisProviding {
         }
     }
 
-    private func speakWithElevenLabs(text: String, voiceID: String, apiKey: String) async -> Bool {
+    private enum ElevenLabsOutcome {
+        case played
+        case quotaExhausted
+        case failed
+    }
+
+    private func speakWithElevenLabs(text: String, voiceID: String, apiKey: String) async -> ElevenLabsOutcome {
         guard let encodedID = voiceID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
               let url = URL(string: "https://api.elevenlabs.io/v1/text-to-speech/\(encodedID)") else {
-            return false
+            return .failed
         }
 
         let payload: [String: Any] = [
@@ -221,7 +258,10 @@ final class SpeechSynthesisService: NSObject, SpeechSynthesisProviding {
             let (audioData, response) = try await urlSession.data(for: request)
             let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard (200..<300).contains(statusCode), !audioData.isEmpty else {
-                return false
+                if Self.isElevenLabsQuotaExhausted(statusCode: statusCode, responseData: audioData) {
+                    return .quotaExhausted
+                }
+                return .failed
             }
 
             let player = try AVAudioPlayer(data: audioData)
@@ -235,10 +275,20 @@ final class SpeechSynthesisService: NSObject, SpeechSynthesisProviding {
                     self.resumePlayerContinuation()
                 }
             }
-            return true
+            return .played
         } catch {
-            return false
+            return .failed
         }
+    }
+
+    nonisolated static func isElevenLabsQuotaExhausted(statusCode: Int, responseData: Data) -> Bool {
+        if statusCode == 401 || statusCode == 402 || statusCode == 429 {
+            return true
+        }
+        let bodyLower = String(data: responseData, encoding: .utf8)?.lowercased() ?? ""
+        return bodyLower.contains("quota_exceeded")
+            || bodyLower.contains("character_limit")
+            || bodyLower.contains("insufficient")
     }
 
     private func resumeAppleContinuation() {

@@ -99,6 +99,26 @@ final class IntentClassifierTests: XCTestCase {
         )
     }
 
+    func testRecognizesShutdownCommands() {
+        let inputs = [
+            "désactive-toi",
+            "Désactive toi",
+            "Maya désactive-toi",
+            "désactive-toi s'il te plaît",
+            "éteins-toi",
+            "ferme l'application",
+            "Maya ferme-toi"
+        ]
+
+        for input in inputs {
+            XCTAssertEqual(
+                IntentClassifier.classify(input),
+                .shutdownApp,
+                "Expected shutdownApp for: \(input)"
+            )
+        }
+    }
+
     func testPlainQuestionClassifiedAsText() {
         let prompt = "Donne-moi la capitale du Japon"
         XCTAssertEqual(

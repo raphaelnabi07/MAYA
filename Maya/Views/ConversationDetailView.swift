@@ -90,7 +90,7 @@ private struct MessageBubbleView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 12))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 12)
-                                    .stroke(Color.mayaCyan.opacity(0.45), lineWidth: 1)
+                                    .stroke(Color.mayaCardBorder, lineWidth: 0.8)
                             )
                     }
                     .buttonStyle(.plain)
@@ -98,22 +98,23 @@ private struct MessageBubbleView: View {
 
                 Text(message.content)
                     .font(.body)
-                    .foregroundStyle(isUser ? Color.mayaBackground : .white)
+                    .foregroundStyle(isUser ? Color.white : Color.primary)
                     .textSelection(.enabled)
 
                 Text(message.createdAt, format: .dateTime.hour().minute())
                     .font(.caption2)
-                    .foregroundStyle(isUser ? Color.mayaBackground.opacity(0.75) : .secondary)
+                    .foregroundStyle(isUser ? Color.white.opacity(0.8) : Color.secondary)
+                    .monospacedDigit()
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .background(
-                isUser ? Color.mayaCyan : Color.mayaCard,
+                isUser ? Color.mayaAccent : Color.mayaCard,
                 in: RoundedRectangle(cornerRadius: 16)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 16)
-                    .stroke(isUser ? Color.clear : Color.mayaCardBorder, lineWidth: 1)
+                    .stroke(isUser ? Color.clear : Color.mayaCardBorder, lineWidth: 0.8)
             )
 
             if !isUser {
