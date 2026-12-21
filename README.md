@@ -10,14 +10,18 @@
 ## Fonctionnalités
 
 - **Veille continue sur l'appareil** : écoute en français (`fr-FR`, reconnaissance locale Apple lorsque disponible) et démarre une conversation uniquement à l'écoute du mot d'éveil **« Maya »**.
-- **Demande directe ou relance vocale** :
+- **Demande directe, mot de fin « point » & sons de retour (v2.1)** :
   - Si ta demande suit « Maya » dans la même phrase (*« Maya, quel temps fait-il ? »*), elle part directement à l'IA après **1,8 s** de silence.
+  - Termine ta phrase par **« point »** (*« Maya, quelle heure est-il point »*) pour déclencher le traitement **quasi instantanément** (~0,35 s) sans attendre les 1,8 s.
+  - Un **« TUM »** discret confirme la fin de ta demande, suivi d'un léger rythme **« . . . »** pendant que Maya réfléchit ou cherche sur Google.
   - Si tu dis seulement *« Maya »*, elle répond *« Je t'écoute \<prénom\> ? »* puis t'écoute.
   - Sans parole pendant **10 s**, la conversation se ferme **sans bruit** et repasse en veille.
-- **Boucle conversationnelle naturelle** :
-  - Si la réponse de l'IA ne se termine pas par `?`, Maya demande *« Tu veux répondre ? »*.
-  - Si l'IA pose une question (`?`), Maya t'écoute directement.
-  - Dire **« stop »**, **« non merci »** ou **« c'est tout »** ferme immédiatement la conversation.
+- **Boucle conversationnelle courte, directe & mise en pause** :
+  - Maya répond de façon **courte et directe** (1 à 2 phrases orales, sauf si tu demandes des détails).
+  - Si la réponse de l'IA ne se termine pas par `?`, Maya demande *« Tu veux répondre ? »* ; si l'IA pose une question (`?`), elle t'écoute directement.
+  - Dire **« merci Maya »**, **« en pause »**, **« stop »**, **« non merci »** ou **« c'est tout »** met Maya en pause avec un léger signal sonore et la replace en veille.
+- **Mémoire inter-sessions (v2.1)** :
+  - Maya se souvient du fil de la conversation en cours, injecte automatiquement tes **5 dernières requêtes** dans son contexte, et dispose d'une **mémoire longue durée** (*« Maya, retiens que je prends mon café sans sucre »*), consultable et supprimable dans l'onglet **Notes → Mémoire**.
 - **Commandes photo** :
   - **Galerie** (*« analyse la dernière photo de ma galerie »*) : lit la dernière image via PhotoKit, la redimensionne à **1280 px max (JPEG)** et l'envoie à l'IA avec ta question.
   - **Caméra en direct** (*« qu'est-ce qu'il y a devant moi / en face de moi ? »*) : prend une photo via la **caméra arrière de l'iPhone** (par défaut, appli au premier plan) ou via la **caméra des lunettes Ray-Ban Meta** (variante `project-glasses.yml` avec le SDK Meta Wearables DAT).
@@ -26,8 +30,8 @@
 - **Siri (App Intents)** :
   - *« Dis Siri, active Maya »* : ouvre Maya et lance la veille.
   - *« Dis Siri, désactive Maya »* : coupe micro, veille et session audio **sans ouvrir l'application**.
-- **IA, Outils Temps Réel & Voix (v2.0)** :
-  - **Gemini sur Vertex AI (Google Cloud)** (`gemini-2.5-flash-lite` par défaut, repli auto 429 vers `gemini-2.5-flash`) avec **Function Calling agentique (16 outils)** :
+- **IA, Outils Temps Réel & Voix (v2.1)** :
+  - **Gemini sur Vertex AI (Google Cloud)** (`gemini-3.5-flash-lite` par défaut, repli auto 429 vers `gemini-3.5-flash`, authentification JSON Compte de Service OAuth 2.0 native ou clé API) avec **Function Calling agentique (18 outils)** :
     - **Recherche Google en temps réel** (météo, actualités, scores, horaires, prix, lieux)
     - **Localisation GPS & adresse** (`CoreLocation`)
     - **Calendrier Apple** (consulter & créer des rendez-vous) et **Rappels Apple** (consulter & ajouter des tâches)

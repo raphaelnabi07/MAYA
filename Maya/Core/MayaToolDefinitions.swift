@@ -214,6 +214,33 @@ enum MayaToolDefinitions {
                     "type": "OBJECT",
                     "properties": [:] as [String: Any]
                 ]
+            ],
+            [
+                "name": "save_memory",
+                "description": "Mémorise durablement un fait personnel, une préférence ou une information importante que l'utilisateur veut que Maya retienne d'une session à l'autre.",
+                "parameters": [
+                    "type": "OBJECT",
+                    "properties": [
+                        "fact": [
+                            "type": "STRING",
+                            "description": "Fait concis à retenir (ex. « Préfère le café sans sucre », « Habite à Lyon »)."
+                        ]
+                    ],
+                    "required": ["fact"]
+                ]
+            ],
+            [
+                "name": "recall_memories",
+                "description": "Consulte la mémoire longue durée de Maya pour retrouver des faits ou préférences mémorisés précédemment.",
+                "parameters": [
+                    "type": "OBJECT",
+                    "properties": [
+                        "query": [
+                            "type": "STRING",
+                            "description": "Mot-clé optionnel pour filtrer les souvenirs (laisser vide pour tout lire)."
+                        ]
+                    ]
+                ]
             ]
         ])
 
@@ -238,6 +265,8 @@ enum MayaToolDefinitions {
         case "search_contacts": return "Recherche dans les contacts…"
         case "trigger_phone_action": return "Ouverture sur l'iPhone…"
         case "get_device_status": return "Vérification de l'iPhone…"
+        case "save_memory": return "Mémorisation…"
+        case "recall_memories": return "Lecture de la mémoire…"
         default: return "Action en cours…"
         }
     }

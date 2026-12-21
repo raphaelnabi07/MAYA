@@ -13,7 +13,14 @@ final class IntentClassifierTests: XCTestCase {
             "non c'est tout",
             "ok c'est tout",
             "Maya stop",
-            "c'est tout Maya"
+            "c'est tout Maya",
+            "merci Maya",
+            "Merci Maïa !",
+            "ok merci maya",
+            "merci beaucoup Maya",
+            "parfait merci maya",
+            "mets-toi en pause",
+            "en pause"
         ]
 
         for input in stopInputs {
@@ -30,6 +37,12 @@ final class IntentClassifierTests: XCTestCase {
         XCTAssertEqual(
             IntentClassifier.classify(prompt),
             .textQuestion(prompt: prompt)
+        )
+
+        let politePrompt = "Merci de me rappeler demain à 9 heures"
+        XCTAssertEqual(
+            IntentClassifier.classify(politePrompt),
+            .textQuestion(prompt: politePrompt)
         )
     }
 

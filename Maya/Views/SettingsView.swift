@@ -90,7 +90,7 @@ struct SettingsView: View {
                 .tint(Color.mayaCyan)
 
             if settings.vertexFallbackEnabled {
-                TextField("Modèle de secours (ex. gemini-2.5-flash)", text: $settings.vertexFallbackModel)
+                TextField("Modèle de secours (ex. gemini-3.5-flash)", text: $settings.vertexFallbackModel)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .font(.callout.monospaced())
@@ -400,6 +400,9 @@ struct SettingsView: View {
                         .foregroundStyle(.orange)
                 }
             }
+
+            Toggle("Sons de retour (TUM & recherche)", isOn: $settings.soundCuesEnabled)
+                .tint(Color.mayaCyan)
 
             Button {
                 controller.testCurrentVoice()

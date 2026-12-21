@@ -105,7 +105,7 @@ final class MayaToolsAndFitbitTests: XCTestCase {
         let contactsMock = MockContactsProvider()
         let fitbitMock = MockFitbitProvider()
 
-        let schema = Schema([Conversation.self, Message.self, MayaNote.self])
+        let schema = Schema([Conversation.self, Message.self, MayaNote.self, MayaMemory.self])
         let container = try ModelContainer(
             for: schema,
             configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)]
@@ -173,6 +173,27 @@ final class MayaToolsAndFitbitTests: XCTestCase {
         let devRes = await executor.execute(AIToolCall(name: "get_device_status", arguments: [:]))
         XCTAssertTrue(devRes.contains("84 %"))
         XCTAssertTrue(devRes.contains("Ray-Ban Meta"))
+
+        // 8. Persistent Cross-Session Memory (save_memory, deduplication, recall_memories, context summary)
+        let savedMem = await executor.execute(AIToolCall(name: "save_memory", arguments: ["fact": "Prend son café sans sucre"]))
+        XCTAssertTrue(savedMem.contains("Mémorisé"))
+        let dupMem = await executor.execute(AIToolCall(name: "save_memory", arguments: ["fact": "prend son café sans sucre"]))
+        XCTAssertTrue(dupMem.contains("Déjà mémorisé"))
+        let recalled = await executor.execute(AIToolCall(name: "recall_memories", arguments: ["query": "café"]))
+        XCTAssertTrue(recalled.contains("Prend son café sans sucre"))
+
+        let pastConv = Conversation(title: "Météo Lyon")
+        container.mainContext.insert(pastConv)
+        let q = Message(role: .user, content: "Quel temps à Lyon ?", conversation: pastConv)
+        let a = Message(role: .assistant, content: "18 degrés et soleil.", conversation: pastConv)
+        container.mainContext.insert(q)
+        container.mainContext.insert(a)
+        pastConv.messages.append(contentsOf: [q, a])
+        try? container.mainContext.save()
+
+        let summary = executor.buildMemoryContextSummary(excludingConversationID: nil)
+        XCTAssertTrue(summary.contains("Prend son café sans sucre"))
+        XCTAssertTrue(summary.contains("Quel temps à Lyon ?"))
     }
 
     // MARK: - Fitbit PKCE, JSON Parsing & Auto Token Refresh Tests

@@ -36,19 +36,24 @@ struct VertexModelPreset: Identifiable, Hashable, Sendable {
 
     static let presets: [VertexModelPreset] = [
         VertexModelPreset(
-            id: "gemini-2.5-flash-lite",
-            label: "gemini-2.5-flash-lite (défaut)",
-            note: "Ultra économique (~65 000 requêtes / 10 $), rapide et multimodal"
+            id: "gemini-3.5-flash-lite",
+            label: "gemini-3.5-flash-lite (défaut)",
+            note: "Ultra rapide et ultra économique sur Google Cloud Vertex AI"
+        ),
+        VertexModelPreset(
+            id: "gemini-3.5-flash",
+            label: "gemini-3.5-flash",
+            note: "Très haute qualité vocale, outils et analyse photo précise"
+        ),
+        VertexModelPreset(
+            id: "gemini-3.8-flash",
+            label: "gemini-3.8-flash",
+            note: "Dernière génération Flash Vertex AI"
         ),
         VertexModelPreset(
             id: "gemini-2.5-flash",
             label: "gemini-2.5-flash",
-            note: "Très haute qualité vocale et analyse photo précise"
-        ),
-        VertexModelPreset(
-            id: "gemini-2.0-flash",
-            label: "gemini-2.0-flash",
-            note: "Rapide et fiable sur Google Cloud Vertex AI"
+            note: "Ancien modèle de compatibilité si activé sur le projet"
         )
     ]
 }
@@ -69,6 +74,7 @@ final class AppSettings: ObservableObject {
         static let webSearchEnabled = "maya.webSearchEnabled"
         static let alarmShortcutName = "maya.alarmShortcutName"
         static let fitbitClientID = "maya.fitbitClientID"
+        static let soundCuesEnabled = "maya.soundCuesEnabled"
     }
 
     private let defaults: UserDefaults
@@ -125,16 +131,20 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(fitbitClientID, forKey: Keys.fitbitClientID) }
     }
 
+    @Published var soundCuesEnabled: Bool {
+        didSet { defaults.set(soundCuesEnabled, forKey: Keys.soundCuesEnabled) }
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         self.userFirstName = defaults.string(forKey: Keys.userFirstName) ?? ""
-        self.vertexModel = defaults.string(forKey: Keys.vertexModel) ?? "gemini-2.5-flash-lite"
+        self.vertexModel = defaults.string(forKey: Keys.vertexModel) ?? "gemini-3.5-flash-lite"
         if defaults.object(forKey: Keys.vertexFallbackEnabled) == nil {
             self.vertexFallbackEnabled = true
         } else {
             self.vertexFallbackEnabled = defaults.bool(forKey: Keys.vertexFallbackEnabled)
         }
-        self.vertexFallbackModel = defaults.string(forKey: Keys.vertexFallbackModel) ?? "gemini-2.5-flash"
+        self.vertexFallbackModel = defaults.string(forKey: Keys.vertexFallbackModel) ?? "gemini-3.5-flash"
         self.photoSource = PhotoSource(rawValue: defaults.string(forKey: Keys.photoSource) ?? "") ?? .iphoneCamera
         self.ttsEngine = TTSEngine(rawValue: defaults.string(forKey: Keys.ttsEngine) ?? "") ?? .apple
         self.appleVoiceIdentifier = defaults.string(forKey: Keys.appleVoiceIdentifier) ?? ""
@@ -149,6 +159,11 @@ final class AppSettings: ObservableObject {
         }
         self.alarmShortcutName = defaults.string(forKey: Keys.alarmShortcutName) ?? "Maya Réveil"
         self.fitbitClientID = defaults.string(forKey: Keys.fitbitClientID) ?? ""
+        if defaults.object(forKey: Keys.soundCuesEnabled) == nil {
+            self.soundCuesEnabled = true
+        } else {
+            self.soundCuesEnabled = defaults.bool(forKey: Keys.soundCuesEnabled)
+        }
     }
 
     var greetingPrompt: String {

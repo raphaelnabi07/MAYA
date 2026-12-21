@@ -16,6 +16,7 @@ final class ConversationEngineTests: XCTestCase {
     private var photos: MockPhotoLibrary!
     private var camera: MockCameraCapture!
     private var glasses: MockMetaGlasses!
+    private var soundCues: MockSoundCues!
     private var container: ModelContainer!
     private var controller: MayaAssistantController!
 
@@ -38,8 +39,9 @@ final class ConversationEngineTests: XCTestCase {
         photos = MockPhotoLibrary()
         camera = MockCameraCapture()
         glasses = MockMetaGlasses()
+        soundCues = MockSoundCues()
 
-        let schema = Schema([Conversation.self, Message.self, MayaNote.self])
+        let schema = Schema([Conversation.self, Message.self, MayaNote.self, MayaMemory.self])
         let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
         container = try ModelContainer(for: schema, configurations: [config])
 
@@ -54,7 +56,9 @@ final class ConversationEngineTests: XCTestCase {
             photoLibrary: photos,
             cameraCapture: camera,
             metaGlasses: glasses,
+            soundCues: soundCues,
             endOfUtteranceSilence: 0.08,
+            spokenPointConfirmDelay: 0.01,
             inactivityTimeout: 0.25,
             standbyRolloverInterval: 30.0
         )
@@ -131,6 +135,31 @@ final class ConversationEngineTests: XCTestCase {
         try await waitUntil(timeout: 1.5) { self.controller.phase == .standby }
 
         XCTAssertEqual(tts.spokenTexts.count, spokenCountBeforeSilence, "Inactivity close must be completely silent")
+        XCTAssertEqual(soundCues.pauseCueCount, 0, "Inactivity close must not play pause cue")
+        XCTAssertNil(controller.activeConversation)
+    }
+
+    @MainActor
+    func testSpokenPointTriggersFastSubmissionAndPlaysTumThinkingAndPauseCues() async throws {
+        try setUpHarness()
+        defer { tearDownHarness() }
+        ai.nextReply = "Il fait 20 degrés."
+
+        await controller.activateStandby()
+
+        // Spoken "point" in standby triggers fast submission with "point" stripped
+        speech.emitTranscript("Maya quel temps fait-il point", isFinal: false)
+        try await waitUntil { self.tts.spokenTexts.count == 2 && self.controller.phase == .listeningCommand }
+
+        XCTAssertEqual(ai.receivedHistories.first?.first?.text, "quel temps fait-il")
+        XCTAssertEqual(soundCues.tumCount, 1)
+        XCTAssertEqual(soundCues.thinkingStartCount, 1)
+        XCTAssertGreaterThanOrEqual(soundCues.thinkingStopCount, 1)
+
+        // Saying "merci Maya" pauses conversation with pause cue and returns to standby
+        speech.emitTranscript("merci Maya", isFinal: true)
+        try await waitUntil { self.controller.phase == .standby }
+        XCTAssertEqual(soundCues.pauseCueCount, 1)
         XCTAssertNil(controller.activeConversation)
     }
 
@@ -414,4 +443,17 @@ private final class MockMetaGlasses: MetaGlassesProviding {
         captureCount += 1
         return jpegToReturn
     }
+}
+
+@MainActor
+private final class MockSoundCues: SoundCuePlaying {
+    var tumCount = 0
+    var pauseCueCount = 0
+    var thinkingStartCount = 0
+    var thinkingStopCount = 0
+
+    func playEndOfSpeechTum() { tumCount += 1 }
+    func playPauseCue() { pauseCueCount += 1 }
+    func startThinkingPulse() { thinkingStartCount += 1 }
+    func stopThinkingPulse() { thinkingStopCount += 1 }
 }

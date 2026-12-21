@@ -25,12 +25,21 @@ enum IntentClassifier {
         "arretes",
         "au revoir",
         "merci maya",
+        "merci maia",
+        "merci beaucoup maya",
+        "merci beaucoup maia",
+        "maya merci",
+        "maia merci",
         "stop maya",
         "non merci maya",
         "c est tout merci",
         "c est bon merci",
         "c est bon",
-        "non c est bon"
+        "non c est bon",
+        "pause",
+        "en pause",
+        "mets toi en pause",
+        "mets toi en pause maya"
     ]
 
     private static let leadingStopFillers: [String] = [
@@ -41,7 +50,11 @@ enum IntentClassifier {
         "bon ",
         "eh bien ",
         "ben ",
-        "non "
+        "non ",
+        "super ",
+        "parfait ",
+        "d accord ",
+        "tres bien "
     ]
 
     private static let galleryTriggers: [String] = [

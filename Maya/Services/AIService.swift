@@ -20,15 +20,17 @@ struct AIRequestConfig: Sendable {
     let userFirstName: String
     let webSearchEnabled: Bool
     let toolsEnabled: Bool
+    let memoryContext: String
 
     init(
-        model: String = "gemini-2.5-flash-lite",
+        model: String = "gemini-3.5-flash-lite",
         fallbackEnabled: Bool = true,
-        fallbackModel: String = "gemini-2.5-flash",
+        fallbackModel: String = "gemini-3.5-flash",
         apiKey: String,
         userFirstName: String = "",
         webSearchEnabled: Bool = true,
-        toolsEnabled: Bool = true
+        toolsEnabled: Bool = true,
+        memoryContext: String = ""
     ) {
         self.model = model
         self.fallbackEnabled = fallbackEnabled
@@ -37,6 +39,7 @@ struct AIRequestConfig: Sendable {
         self.userFirstName = userFirstName
         self.webSearchEnabled = webSearchEnabled
         self.toolsEnabled = toolsEnabled
+        self.memoryContext = memoryContext
     }
 }
 
@@ -120,9 +123,12 @@ final class AIService: AIServiceProviding, @unchecked Sendable {
             throw AIServiceError.missingAPIKey
         }
 
-        let systemPrompt = Self.buildSystemPrompt(userFirstName: config.userFirstName)
+        let systemPrompt = Self.buildSystemPrompt(
+            userFirstName: config.userFirstName,
+            memoryContext: config.memoryContext
+        )
         let primary = config.model.trimmingCharacters(in: .whitespacesAndNewlines)
-        let effectivePrimary = primary.isEmpty ? "gemini-2.5-flash-lite" : primary
+        let effectivePrimary = primary.isEmpty ? "gemini-3.5-flash-lite" : primary
 
         do {
             return try await runAgentLoop(
@@ -156,7 +162,11 @@ final class AIService: AIServiceProviding, @unchecked Sendable {
         }
     }
 
-    static func buildSystemPrompt(userFirstName: String, now: Date = Date()) -> String {
+    static func buildSystemPrompt(
+        userFirstName: String,
+        memoryContext: String = "",
+        now: Date = Date()
+    ) -> String {
         let trimmedName = userFirstName.trimmingCharacters(in: .whitespacesAndNewlines)
         let nameContext = trimmedName.isEmpty
             ? ""
@@ -168,15 +178,20 @@ final class AIService: AIServiceProviding, @unchecked Sendable {
         df.dateFormat = "EEEE d MMMM yyyy, HH:mm (zzz)"
         let dateContext = df.string(from: now)
 
+        let trimmedMemory = memoryContext.trimmingCharacters(in: .whitespacesAndNewlines)
+        let memoryBlock = trimmedMemory.isEmpty
+            ? ""
+            : "\n\nMÉMOIRE ET CONTEXTE DES SESSIONS PRÉCÉDENTES :\n\(trimmedMemory)"
+
         return """
-        Tu es Maya (Meta Assistante Yeux & Audio), une assistante vocale personnelle polyvalente en français utilisée sur iPhone, AirPods ou lunettes Ray-Ban Meta. \
+        Tu es Maya (Meta Assistante Yeux & Audio), une assistante vocale personnelle en français sur iPhone, AirPods ou lunettes Ray-Ban Meta. \
         \(nameContext)\
         Date et heure actuelles : \(dateContext). \
-        Tu disposes d'outils natifs (recherche Google en temps réel, localisation GPS, calendrier Apple, rappels Apple, notes Maya, minuteurs/réveils, raccourcis iOS, données santé Google Fitbit, contacts, appels/SMS/Plans, état batterie). \
-        Utilise tes outils dès que nécessaire : appelle `web_search` pour toute info récente (météo, actualités, scores, horaires, prix), appelle `get_current_location` avant une recherche locale ('ici', 'autour de moi'), et `get_fitbit_health` pour les pas, la fréquence cardiaque ou le sommeil. \
-        Réponds de manière naturelle, claire et concise pour être lue à voix haute (2 à 4 phrases maximum sauf si on te demande un développement détaillé). \
-        N'utilise ni Markdown, ni astérisques, ni listes à puces complexes. \
-        Si une image est fournie, décris précisément ce qui répond à la question de l'utilisateur.
+        Outils natifs : recherche Google en temps réel (`web_search`), GPS (`get_current_location`), calendrier, rappels, notes, mémoire longue durée (`save_memory`, `recall_memories`), minuteurs/réveils, raccourcis iOS, Fitbit, contacts, appels/SMS/Plans, batterie. \
+        Appelle `web_search` pour toute info récente, `get_current_location` avant une recherche locale, `get_fitbit_health` pour la santé, et `save_memory` quand l'utilisateur te demande de retenir quelque chose ou partage une préférence durable. \
+        RÈGLE DE CONCISION STRICTE : réponds toujours de manière très courte, directe et orale — 1 à 2 phrases maximum (environ 25 à 40 mots), droit au but, sans formule de politesse d'introduction ni remplissage inutile. Ne développe plus longuement que si l'utilisateur demande explicitement des détails ou une explication complète. \
+        Aucun Markdown, aucun astérisque, aucune liste à puces. \
+        Si une image est fournie, va droit à l'essentiel pour répondre à la question.\(memoryBlock)
         """
     }
 
@@ -335,8 +350,8 @@ final class AIService: AIServiceProviding, @unchecked Sendable {
             ],
             "contents": contents,
             "generationConfig": [
-                "temperature": 0.65,
-                "maxOutputTokens": 700
+                "temperature": 0.55,
+                "maxOutputTokens": 450
             ]
         ]
 

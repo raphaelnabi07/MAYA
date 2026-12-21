@@ -99,3 +99,20 @@ final class MayaNote {
         self.updatedAt = updatedAt
     }
 }
+
+@Model
+final class MayaMemory {
+    var id: UUID
+    var fact: String
+    var createdAt: Date
+
+    init(
+        id: UUID = UUID(),
+        fact: String,
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.fact = fact
+        self.createdAt = createdAt
+    }
+}

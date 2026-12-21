@@ -67,6 +67,7 @@ final class SpeechRecognitionService: SpeechRecognitionProviding {
 
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
+        request.addsPunctuation = false
         request.contextualStrings = WakeWordDetector.contextualHints
         if recognizer.supportsOnDeviceRecognition {
             request.requiresOnDeviceRecognition = true

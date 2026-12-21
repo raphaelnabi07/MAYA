@@ -31,12 +31,14 @@ final class MayaAssistantController: ObservableObject {
     let metaGlasses: MetaGlassesProviding
     let fitbitService: FitbitProviding
     let toolsExecutor: MayaToolsExecuting
+    let soundCues: SoundCuePlaying
 
     private var modelContext: ModelContext?
 
     // MARK: - Configurable Timings (tunable in unit tests)
 
     private let endOfUtteranceSilence: TimeInterval
+    private let spokenPointConfirmDelay: TimeInterval
     private let inactivityTimeout: TimeInterval
     private let standbyRolloverInterval: TimeInterval
 
@@ -66,7 +68,9 @@ final class MayaAssistantController: ObservableObject {
         metaGlasses: MetaGlassesProviding? = nil,
         fitbitService: FitbitProviding? = nil,
         toolsExecutor: MayaToolsExecuting? = nil,
+        soundCues: SoundCuePlaying? = nil,
         endOfUtteranceSilence: TimeInterval = 1.8,
+        spokenPointConfirmDelay: TimeInterval = 0.35,
         inactivityTimeout: TimeInterval = 10.0,
         standbyRolloverInterval: TimeInterval = 50.0
     ) {
@@ -94,7 +98,9 @@ final class MayaAssistantController: ObservableObject {
             fitbitService: resolvedFitbit,
             audioRouteProvider: { resolvedAudio.currentRoute.summary }
         )
+        self.soundCues = soundCues ?? SoundCueManager()
         self.endOfUtteranceSilence = endOfUtteranceSilence
+        self.spokenPointConfirmDelay = spokenPointConfirmDelay
         self.inactivityTimeout = inactivityTimeout
         self.standbyRolloverInterval = standbyRolloverInterval
 
@@ -156,6 +162,7 @@ final class MayaAssistantController: ObservableObject {
         conversationGeneration = UUID()
         isStandbyEnabled = false
         cancelAllTasksAndStopListening()
+        soundCues.stopThinkingPulse()
         speechSynthesis.stop()
         remoteCommands.deactivate()
         audioSession.deactivate()
@@ -274,12 +281,30 @@ final class MayaAssistantController: ObservableObject {
             return
         }
 
+        // Fast submission when the user says "point" at the end of their sentence.
+        if match.hasPrompt {
+            let pointResult = EndOfSpeechDetector.detectSpokenPoint(in: match.remainingPrompt)
+            if pointResult.triggered {
+                pendingWakeMatch = WakeWordMatch(
+                    matchedToken: match.matchedToken,
+                    remainingPrompt: pointResult.cleanedText
+                )
+                liveTranscript = pointResult.cleanedText
+                if isFinal || spokenPointConfirmDelay <= 0 {
+                    commitPendingWakeWord()
+                } else {
+                    scheduleStandbyWakeSilenceTimer(for: sessionID, delay: spokenPointConfirmDelay)
+                }
+                return
+            }
+        }
+
         pendingWakeMatch = match
 
         if isFinal {
             commitPendingWakeWord()
         } else {
-            scheduleStandbyWakeSilenceTimer(for: sessionID)
+            scheduleStandbyWakeSilenceTimer(for: sessionID, delay: endOfUtteranceSilence)
         }
     }
 
@@ -297,9 +322,9 @@ final class MayaAssistantController: ObservableObject {
         scheduleStandbyRestart(delay: 0.35)
     }
 
-    private func scheduleStandbyWakeSilenceTimer(for sessionID: UUID) {
+    private func scheduleStandbyWakeSilenceTimer(for sessionID: UUID, delay: TimeInterval) {
         silenceTimerTask?.cancel()
-        let delayNanos = UInt64(endOfUtteranceSilence * 1_000_000_000)
+        let delayNanos = UInt64(delay * 1_000_000_000)
         silenceTimerTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: delayNanos)
             guard !Task.isCancelled, let self else { return }
@@ -448,13 +473,34 @@ final class MayaAssistantController: ObservableObject {
         inactivityTimerTask?.cancel()
         inactivityTimerTask = nil
 
+        // Fast submission when the user ends their sentence with spoken "point".
+        let pointResult = EndOfSpeechDetector.detectSpokenPoint(in: trimmed)
+        if pointResult.triggered {
+            currentCommandTranscript = pointResult.cleanedText
+            liveTranscript = pointResult.cleanedText
+            if isFinal || spokenPointConfirmDelay <= 0 {
+                commitCommandTranscript(generation: generation)
+            } else {
+                scheduleCommandSilenceTimer(
+                    for: sessionID,
+                    generation: generation,
+                    delay: spokenPointConfirmDelay
+                )
+            }
+            return
+        }
+
         currentCommandTranscript = trimmed
         liveTranscript = trimmed
 
         if isFinal {
             commitCommandTranscript(generation: generation)
         } else {
-            scheduleCommandSilenceTimer(for: sessionID, generation: generation)
+            scheduleCommandSilenceTimer(
+                for: sessionID,
+                generation: generation,
+                delay: endOfUtteranceSilence
+            )
         }
     }
 
@@ -485,9 +531,13 @@ final class MayaAssistantController: ObservableObject {
         }
     }
 
-    private func scheduleCommandSilenceTimer(for sessionID: UUID, generation: UUID) {
+    private func scheduleCommandSilenceTimer(
+        for sessionID: UUID,
+        generation: UUID,
+        delay: TimeInterval
+    ) {
         silenceTimerTask?.cancel()
-        let delayNanos = UInt64(endOfUtteranceSilence * 1_000_000_000)
+        let delayNanos = UInt64(delay * 1_000_000_000)
         silenceTimerTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: delayNanos)
             guard !Task.isCancelled, let self else { return }
@@ -523,10 +573,17 @@ final class MayaAssistantController: ObservableObject {
 
         switch intent {
         case .closeConversation:
+            if settings.soundCuesEnabled {
+                soundCues.playPauseCue()
+            }
             endConversationSilently()
             return
 
         case .photoQuestion(let command, let prompt):
+            if settings.soundCuesEnabled {
+                soundCues.playEndOfSpeechTum()
+                soundCues.startThinkingPulse()
+            }
             phase = .capturingPhoto
             liveTranscript = prompt
             remoteCommands.updateNowPlaying(statusSubtitle: "Capture photo…")
@@ -544,9 +601,13 @@ final class MayaAssistantController: ObservableObject {
                         jpegData = try await metaGlasses.capturePhotoJPEG()
                     }
                 }
-                guard !Task.isCancelled, conversationGeneration == generation else { return }
+                guard !Task.isCancelled, conversationGeneration == generation else {
+                    soundCues.stopThinkingPulse()
+                    return
+                }
                 await sendPromptToAI(prompt: prompt, imageJPEGData: jpegData, generation: generation)
             } catch {
+                soundCues.stopThinkingPulse()
                 guard !Task.isCancelled, conversationGeneration == generation else { return }
                 let message = error.localizedDescription
                 lastErrorMessage = message
@@ -557,6 +618,9 @@ final class MayaAssistantController: ObservableObject {
             guard !prompt.isEmpty else {
                 endConversationSilently()
                 return
+            }
+            if settings.soundCuesEnabled {
+                soundCues.playEndOfSpeechTum()
             }
             await sendPromptToAI(prompt: prompt, imageJPEGData: nil, generation: generation)
         }
@@ -569,6 +633,9 @@ final class MayaAssistantController: ObservableObject {
         liveTranscript = prompt
         lastErrorMessage = nil
         remoteCommands.updateNowPlaying(statusSubtitle: "Maya réfléchit…")
+        if settings.soundCuesEnabled {
+            soundCues.startThinkingPulse()
+        }
 
         let conversation = ensureActiveConversation(initialPrompt: prompt)
         appendMessage(role: .user, content: prompt, imageData: imageJPEGData, to: conversation)
@@ -578,6 +645,7 @@ final class MayaAssistantController: ObservableObject {
         }
 
         let apiKey = keychain.load(.vertexAPIKey) ?? ""
+        let memoryContext = toolsExecutor.buildMemoryContextSummary(excludingConversationID: conversation.id)
 
         let config = AIRequestConfig(
             model: settings.vertexModel,
@@ -586,7 +654,8 @@ final class MayaAssistantController: ObservableObject {
             apiKey: apiKey,
             userFirstName: settings.userFirstName,
             webSearchEnabled: settings.webSearchEnabled,
-            toolsEnabled: true
+            toolsEnabled: true,
+            memoryContext: memoryContext
         )
 
         do {
@@ -605,6 +674,7 @@ final class MayaAssistantController: ObservableObject {
                     }
                 }
             )
+            soundCues.stopThinkingPulse()
             activeToolLabel = nil
             guard !Task.isCancelled, conversationGeneration == generation else { return }
 
@@ -626,6 +696,7 @@ final class MayaAssistantController: ObservableObject {
 
             beginCommandListening(generation: generation)
         } catch {
+            soundCues.stopThinkingPulse()
             activeToolLabel = nil
             guard !Task.isCancelled, conversationGeneration == generation else { return }
             let message = error.localizedDescription
@@ -650,6 +721,7 @@ final class MayaAssistantController: ObservableObject {
     private func endConversationSilently() {
         conversationGeneration = UUID()
         cancelAllTasksAndStopListening()
+        soundCues.stopThinkingPulse()
         speechSynthesis.stop()
         activeConversation = nil
         activeToolLabel = nil
