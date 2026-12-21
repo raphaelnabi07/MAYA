@@ -3,6 +3,7 @@ import Combine
 
 enum AIProvider: String, CaseIterable, Identifiable, Codable, Sendable {
     case gemini
+    case vertexAI
     case claude
 
     var id: String { rawValue }
@@ -10,6 +11,7 @@ enum AIProvider: String, CaseIterable, Identifiable, Codable, Sendable {
     var displayName: String {
         switch self {
         case .gemini: return "Gemini (Google AI Studio)"
+        case .vertexAI: return "Gemini (Vertex AI — Google Cloud)"
         case .claude: return "Claude (Anthropic)"
         }
     }
@@ -72,6 +74,30 @@ struct GeminiModelPreset: Identifiable, Hashable, Sendable {
     ]
 }
 
+struct VertexModelPreset: Identifiable, Hashable, Sendable {
+    let id: String
+    let label: String
+    let note: String
+
+    static let presets: [VertexModelPreset] = [
+        VertexModelPreset(
+            id: "gemini-2.5-flash-lite",
+            label: "gemini-2.5-flash-lite (défaut)",
+            note: "Ultra économique (~65 000 requêtes / 10 $), rapide et multimodal"
+        ),
+        VertexModelPreset(
+            id: "gemini-2.5-flash",
+            label: "gemini-2.5-flash",
+            note: "Très haute qualité vocale et analyse photo précise"
+        ),
+        VertexModelPreset(
+            id: "gemini-2.0-flash",
+            label: "gemini-2.0-flash",
+            note: "Rapide et fiable sur Google Cloud Vertex AI"
+        )
+    ]
+}
+
 struct ClaudeModelPreset: Identifiable, Hashable, Sendable {
     let id: String
     let label: String
@@ -91,6 +117,9 @@ final class AppSettings: ObservableObject {
         static let geminiModel = "maya.geminiModel"
         static let geminiFallbackEnabled = "maya.geminiFallbackEnabled"
         static let geminiFallbackModel = "maya.geminiFallbackModel"
+        static let vertexModel = "maya.vertexModel"
+        static let vertexFallbackEnabled = "maya.vertexFallbackEnabled"
+        static let vertexFallbackModel = "maya.vertexFallbackModel"
         static let claudeModel = "maya.claudeModel"
         static let photoSource = "maya.photoSource"
         static let ttsEngine = "maya.ttsEngine"
@@ -120,6 +149,18 @@ final class AppSettings: ObservableObject {
 
     @Published var geminiFallbackModel: String {
         didSet { defaults.set(geminiFallbackModel, forKey: Keys.geminiFallbackModel) }
+    }
+
+    @Published var vertexModel: String {
+        didSet { defaults.set(vertexModel, forKey: Keys.vertexModel) }
+    }
+
+    @Published var vertexFallbackEnabled: Bool {
+        didSet { defaults.set(vertexFallbackEnabled, forKey: Keys.vertexFallbackEnabled) }
+    }
+
+    @Published var vertexFallbackModel: String {
+        didSet { defaults.set(vertexFallbackModel, forKey: Keys.vertexFallbackModel) }
     }
 
     @Published var claudeModel: String {
@@ -161,6 +202,13 @@ final class AppSettings: ObservableObject {
             self.geminiFallbackEnabled = defaults.bool(forKey: Keys.geminiFallbackEnabled)
         }
         self.geminiFallbackModel = defaults.string(forKey: Keys.geminiFallbackModel) ?? "gemini-2.5-flash-lite"
+        self.vertexModel = defaults.string(forKey: Keys.vertexModel) ?? "gemini-2.5-flash-lite"
+        if defaults.object(forKey: Keys.vertexFallbackEnabled) == nil {
+            self.vertexFallbackEnabled = true
+        } else {
+            self.vertexFallbackEnabled = defaults.bool(forKey: Keys.vertexFallbackEnabled)
+        }
+        self.vertexFallbackModel = defaults.string(forKey: Keys.vertexFallbackModel) ?? "gemini-2.5-flash"
         self.claudeModel = defaults.string(forKey: Keys.claudeModel) ?? "claude-sonnet-4-20250514"
         self.photoSource = PhotoSource(rawValue: defaults.string(forKey: Keys.photoSource) ?? "") ?? .iphoneCamera
         self.ttsEngine = TTSEngine(rawValue: defaults.string(forKey: Keys.ttsEngine) ?? "") ?? .apple

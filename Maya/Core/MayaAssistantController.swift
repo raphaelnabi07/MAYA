@@ -559,6 +559,8 @@ final class MayaAssistantController: ObservableObject {
         switch settings.aiProvider {
         case .gemini:
             apiKey = keychain.load(.geminiAPIKey) ?? ""
+        case .vertexAI:
+            apiKey = keychain.load(.vertexAPIKey) ?? ""
         case .claude:
             apiKey = keychain.load(.claudeAPIKey) ?? ""
         }
@@ -568,6 +570,9 @@ final class MayaAssistantController: ObservableObject {
             geminiModel: settings.geminiModel,
             geminiFallbackEnabled: settings.geminiFallbackEnabled,
             geminiFallbackModel: settings.geminiFallbackModel,
+            vertexModel: settings.vertexModel,
+            vertexFallbackEnabled: settings.vertexFallbackEnabled,
+            vertexFallbackModel: settings.vertexFallbackModel,
             claudeModel: settings.claudeModel,
             apiKey: apiKey,
             userFirstName: settings.userFirstName

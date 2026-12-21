@@ -17,9 +17,36 @@ struct AIRequestConfig: Sendable {
     let geminiModel: String
     let geminiFallbackEnabled: Bool
     let geminiFallbackModel: String
+    let vertexModel: String
+    let vertexFallbackEnabled: Bool
+    let vertexFallbackModel: String
     let claudeModel: String
     let apiKey: String
     let userFirstName: String
+
+    init(
+        provider: AIProvider,
+        geminiModel: String = "gemini-flash-latest",
+        geminiFallbackEnabled: Bool = true,
+        geminiFallbackModel: String = "gemini-2.5-flash-lite",
+        vertexModel: String = "gemini-2.5-flash-lite",
+        vertexFallbackEnabled: Bool = true,
+        vertexFallbackModel: String = "gemini-2.5-flash",
+        claudeModel: String = "claude-sonnet-4-20250514",
+        apiKey: String,
+        userFirstName: String = ""
+    ) {
+        self.provider = provider
+        self.geminiModel = geminiModel
+        self.geminiFallbackEnabled = geminiFallbackEnabled
+        self.geminiFallbackModel = geminiFallbackModel
+        self.vertexModel = vertexModel
+        self.vertexFallbackEnabled = vertexFallbackEnabled
+        self.vertexFallbackModel = vertexFallbackModel
+        self.claudeModel = claudeModel
+        self.apiKey = apiKey
+        self.userFirstName = userFirstName
+    }
 }
 
 struct AIReplyResult: Sendable, Equatable {
@@ -84,7 +111,18 @@ final class AIService: AIServiceProviding, @unchecked Sendable {
                 primaryModel: config.geminiModel,
                 fallbackEnabled: config.geminiFallbackEnabled,
                 fallbackModel: config.geminiFallbackModel,
-                apiKey: trimmedKey
+                apiKey: trimmedKey,
+                isVertexAI: false
+            )
+        case .vertexAI:
+            return try await callGeminiWithFallback(
+                history: history,
+                systemPrompt: systemPrompt,
+                primaryModel: config.vertexModel,
+                fallbackEnabled: config.vertexFallbackEnabled,
+                fallbackModel: config.vertexFallbackModel,
+                apiKey: trimmedKey,
+                isVertexAI: true
             )
         case .claude:
             let reply = try await callClaude(
@@ -111,7 +149,7 @@ final class AIService: AIServiceProviding, @unchecked Sendable {
         """
     }
 
-    // MARK: - Gemini (Google AI Studio)
+    // MARK: - Gemini (Google AI Studio & Vertex AI)
 
     private func callGeminiWithFallback(
         history: [AIChatTurn],
@@ -119,17 +157,20 @@ final class AIService: AIServiceProviding, @unchecked Sendable {
         primaryModel: String,
         fallbackEnabled: Bool,
         fallbackModel: String,
-        apiKey: String
+        apiKey: String,
+        isVertexAI: Bool
     ) async throws -> AIReplyResult {
         let primary = primaryModel.trimmingCharacters(in: .whitespacesAndNewlines)
-        let effectivePrimary = primary.isEmpty ? "gemini-flash-latest" : primary
+        let defaultModel = isVertexAI ? "gemini-2.5-flash-lite" : "gemini-flash-latest"
+        let effectivePrimary = primary.isEmpty ? defaultModel : primary
 
         do {
             let text = try await callGemini(
                 history: history,
                 systemPrompt: systemPrompt,
                 model: effectivePrimary,
-                apiKey: apiKey
+                apiKey: apiKey,
+                isVertexAI: isVertexAI
             )
             return AIReplyResult(text: text, usedModel: effectivePrimary, usedFallback: false)
         } catch let error as AIServiceError {
@@ -142,7 +183,8 @@ final class AIService: AIServiceProviding, @unchecked Sendable {
                     history: history,
                     systemPrompt: systemPrompt,
                     model: fallback,
-                    apiKey: apiKey
+                    apiKey: apiKey,
+                    isVertexAI: isVertexAI
                 )
                 return AIReplyResult(text: text, usedModel: fallback, usedFallback: true)
             }
@@ -154,24 +196,43 @@ final class AIService: AIServiceProviding, @unchecked Sendable {
         history: [AIChatTurn],
         systemPrompt: String,
         model: String,
-        apiKey: String
+        apiKey: String,
+        isVertexAI: Bool
     ) async throws -> String {
         let encodedModel = model.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? model
-        var components = URLComponents(string: "https://generativelanguage.googleapis.com/v1beta/models/\(encodedModel):generateContent")
-        components?.queryItems = [URLQueryItem(name: "key", value: apiKey)]
-        guard let url = components?.url else {
-            throw AIServiceError.invalidURL
+        let url: URL
+        if isVertexAI {
+            guard let vertexURL = URL(string: "https://aiplatform.googleapis.com/v1/publishers/google/models/\(encodedModel):generateContent") else {
+                throw AIServiceError.invalidURL
+            }
+            url = vertexURL
+        } else {
+            var components = URLComponents(string: "https://generativelanguage.googleapis.com/v1beta/models/\(encodedModel):generateContent")
+            components?.queryItems = [URLQueryItem(name: "key", value: apiKey)]
+            guard let aiStudioURL = components?.url else {
+                throw AIServiceError.invalidURL
+            }
+            url = aiStudioURL
         }
 
         let contents: [[String: Any]] = history.map { turn in
             var parts: [[String: Any]] = []
             if let imageData = turn.imageJPEGData {
-                parts.append([
-                    "inline_data": [
-                        "mime_type": "image/jpeg",
-                        "data": imageData.base64EncodedString()
-                    ]
-                ])
+                if isVertexAI {
+                    parts.append([
+                        "inlineData": [
+                            "mimeType": "image/jpeg",
+                            "data": imageData.base64EncodedString()
+                        ]
+                    ])
+                } else {
+                    parts.append([
+                        "inline_data": [
+                            "mime_type": "image/jpeg",
+                            "data": imageData.base64EncodedString()
+                        ]
+                    ])
+                }
             }
             let text = turn.text.trimmingCharacters(in: .whitespacesAndNewlines)
             if !text.isEmpty || parts.isEmpty {
@@ -183,8 +244,9 @@ final class AIService: AIServiceProviding, @unchecked Sendable {
             ]
         }
 
+        let systemKey = isVertexAI ? "systemInstruction" : "system_instruction"
         let payload: [String: Any] = [
-            "system_instruction": [
+            systemKey: [
                 "parts": [["text": systemPrompt]]
             ],
             "contents": contents,
@@ -198,6 +260,9 @@ final class AIService: AIServiceProviding, @unchecked Sendable {
         request.httpMethod = "POST"
         request.timeoutInterval = 30
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if isVertexAI {
+            request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
+        }
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
         let (data, response) = try await session.data(for: request)

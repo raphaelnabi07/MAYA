@@ -3,6 +3,7 @@ import Security
 
 enum KeychainKey: String, CaseIterable, Sendable {
     case geminiAPIKey = "com.maya.assistant.geminiAPIKey"
+    case vertexAPIKey = "com.maya.assistant.vertexAPIKey"
     case claudeAPIKey = "com.maya.assistant.claudeAPIKey"
     case elevenLabsAPIKey = "com.maya.assistant.elevenLabsAPIKey"
 }

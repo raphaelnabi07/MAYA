@@ -116,6 +116,62 @@ final class AIServiceTests: XCTestCase {
         XCTAssertTrue(result.usedFallback)
     }
 
+    func testVertexAISendsXGoogAPIKeyAndCamelCaseInlineDataAndFallsBackOn429() async throws {
+        var capturedHeaders: [String: String] = [:]
+        var capturedBody: [String: Any]?
+        var requestedURLs: [String] = []
+
+        MockURLProtocol.setHandler { request in
+            let urlStr = request.url?.absoluteString ?? ""
+            requestedURLs.append(urlStr)
+            capturedHeaders = request.allHTTPHeaderFields ?? [:]
+            if let data = Self.readBody(from: request) {
+                capturedBody = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            }
+
+            if urlStr.contains("gemini-2.5-flash-lite") {
+                let http = HTTPURLResponse(url: request.url!, statusCode: 429, httpVersion: nil, headerFields: nil)!
+                return (http, Data("{\"error\":{\"message\":\"Quota exceeded\"}}".utf8))
+            }
+
+            let json = """
+            {"candidates":[{"content":{"parts":[{"text":"Réponse Vertex AI."}]}}]}
+            """.data(using: .utf8)!
+            let http = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (http, json)
+        }
+
+        let service = AIService(session: makeMockSession())
+        let config = AIRequestConfig(
+            provider: .vertexAI,
+            vertexModel: "gemini-2.5-flash-lite",
+            vertexFallbackEnabled: true,
+            vertexFallbackModel: "gemini-2.5-flash",
+            apiKey: "vertex-secret-key",
+            userFirstName: "Raphaël"
+        )
+
+        let fakeJPEG = Data([0xFF, 0xD8, 0x01])
+        let result = try await service.generateReply(
+            history: [AIChatTurn(role: .user, text: "Devant moi ?", imageJPEGData: fakeJPEG)],
+            config: config
+        )
+
+        XCTAssertEqual(result.text, "Réponse Vertex AI.")
+        XCTAssertEqual(result.usedModel, "gemini-2.5-flash")
+        XCTAssertTrue(result.usedFallback)
+        XCTAssertEqual(capturedHeaders["x-goog-api-key"], "vertex-secret-key")
+        XCTAssertTrue(requestedURLs.first?.contains("aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash-lite:generateContent") == true)
+        XCTAssertTrue(requestedURLs.last?.contains("aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent") == true)
+        XCTAssertNotNil(capturedBody?["systemInstruction"])
+
+        let contents = capturedBody?["contents"] as? [[String: Any]]
+        let parts = contents?.first?["parts"] as? [[String: Any]]
+        let inlineData = parts?.first?["inlineData"] as? [String: Any]
+        XCTAssertEqual(inlineData?["mimeType"] as? String, "image/jpeg")
+        XCTAssertEqual(inlineData?["data"] as? String, fakeJPEG.base64EncodedString())
+    }
+
     func testClaudeRequestHeadersAndReplyParsing() async throws {
         var capturedHeaders: [String: String] = [:]
 

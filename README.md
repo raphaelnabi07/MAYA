@@ -63,11 +63,11 @@
 3. Copie la clé (`AIza…`) et colle-la dans **Maya → Réglages → Clé API Gemini**, puis clique sur **Enregistrer**.
 4. Tu peux consulter tes limites journalières en temps réel sur `aistudio.google.com/rate-limit`. Laisse l'option **Repli auto sur quota atteint (429)** activée dans Maya pour basculer automatiquement sur `gemini-2.5-flash-lite` si le modèle principal atteint sa limite.
 
-### Option B — Maximiser les requêtes/jour avec ton abonnement Google AI Pro (recommandé)
-Ton abonnement **Google AI Pro** inclut **10 $/mois de crédits développeur Google Cloud** (via le Google Developer Program) :
-1. Connecte-toi à [Google AI Studio](https://aistudio.google.com/) avec le compte Google qui dispose de **Google AI Pro**.
-2. Va dans **Billing / Facturation** et réclame tes **10 $/mois de crédits Cloud**.
-3. Une fois le projet passé en **Tier 1** (couvert par tes 10 $/mois inclus), les plafonds stricts du Free Tier sautent : avec `gemini-flash-latest` ou `gemini-2.5-flash-lite`, **10 $/mois représentent des dizaines de milliers d'échanges vocaux** par mois sans dépenser un centime supplémentaire, et Google n'utilise plus tes requêtes pour l'entraînement.
+### Option B — Utiliser tes crédits Google AI Pro **sans dépôt prépayé** via Vertex AI (recommandé)
+Ton abonnement **Google AI Pro** inclut **10 \$/mois (~9,11 €) de crédits Google Cloud** (en plus du crédit de bienvenue Google Cloud). Contrairement au portefeuille prépayé de Google AI Studio, **Vertex AI** déduit directement tes requêtes de ces crédits sans avancer 5 € :
+1. Dans [Google Cloud Console](https://console.cloud.google.com/), active l'API **Vertex AI** et crée une clé API dans **Gemini Platform → API keys**.
+2. Dans **Billing → Budgets & caps**, règle un plafond (**Spend cap**) à ex. `8 € / mois` pour garantir 0 € de dépassement.
+3. Dans **Maya → Réglages**, choisis le fournisseur **Gemini (Vertex AI — Google Cloud)** (modèle par défaut `gemini-2.5-flash-lite`) et enregistre ta clé dans **Clé API Vertex AI (Google Cloud)**.
 
 ---
 

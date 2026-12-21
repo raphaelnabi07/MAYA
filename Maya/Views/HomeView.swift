@@ -257,7 +257,12 @@ struct HomeView: View {
     }
 
     private var providerSummaryView: some View {
-        let providerName = controller.settings.aiProvider == .gemini ? "Gemini" : "Claude"
+        let providerName: String
+        switch controller.settings.aiProvider {
+        case .gemini: providerName = "Gemini"
+        case .vertexAI: providerName = "Vertex AI"
+        case .claude: providerName = "Claude"
+        }
         let cameraLabel = controller.settings.photoSource == .metaGlasses ? "Cam. Lunettes" : "Cam. iPhone"
 
         return VStack(alignment: .trailing, spacing: 4) {

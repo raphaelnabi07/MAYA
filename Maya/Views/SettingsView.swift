@@ -6,6 +6,7 @@ struct SettingsView: View {
     @ObservedObject var settings: AppSettings
 
     @State private var geminiKeyInput: String = ""
+    @State private var vertexKeyInput: String = ""
     @State private var claudeKeyInput: String = ""
     @State private var elevenLabsKeyInput: String = ""
     @State private var savedBanner: String?
@@ -72,7 +73,8 @@ struct SettingsView: View {
                 }
             }
 
-            if settings.aiProvider == .gemini {
+            switch settings.aiProvider {
+            case .gemini:
                 Picker("Modèle Gemini rapide", selection: $settings.geminiModel) {
                     ForEach(GeminiModelPreset.presets) { preset in
                         Text(preset.label).tag(preset.id)
@@ -96,7 +98,33 @@ struct SettingsView: View {
                         .autocorrectionDisabled()
                         .font(.callout.monospaced())
                 }
-            } else {
+
+            case .vertexAI:
+                Picker("Modèle Vertex AI", selection: $settings.vertexModel) {
+                    ForEach(VertexModelPreset.presets) { preset in
+                        Text(preset.label).tag(preset.id)
+                    }
+                    if !VertexModelPreset.presets.contains(where: { $0.id == settings.vertexModel }) {
+                        Text("Personnalisé : \(settings.vertexModel)").tag(settings.vertexModel)
+                    }
+                }
+
+                TextField("Nom exact du modèle Vertex AI", text: $settings.vertexModel)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .font(.callout.monospaced())
+
+                Toggle("Repli auto sur quota atteint (429)", isOn: $settings.vertexFallbackEnabled)
+                    .tint(Color.mayaCyan)
+
+                if settings.vertexFallbackEnabled {
+                    TextField("Modèle de secours (ex. gemini-2.5-flash)", text: $settings.vertexFallbackModel)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(.callout.monospaced())
+                }
+
+            case .claude:
                 Picker("Modèle Claude", selection: $settings.claudeModel) {
                     ForEach(ClaudeModelPreset.presets) { preset in
                         Text(preset.label).tag(preset.id)
@@ -114,9 +142,12 @@ struct SettingsView: View {
         } header: {
             Text("Intelligence Artificielle")
         } footer: {
-            if settings.aiProvider == .gemini {
-                Text("Astuce Google AI Pro : active tes 10 $/mois de crédits Cloud dans Google AI Studio → Billing pour lever les limites du Free Tier et obtenir des milliers de requêtes par jour.")
-            } else {
+            switch settings.aiProvider {
+            case .gemini:
+                Text("Clé Google AI Studio (Free Tier gratuit ou portefeuille prépayé Tier 1).")
+            case .vertexAI:
+                Text("Utilise directement tes crédits Google Cloud (dont les 9,11 €/mois Google AI Pro + crédit de bienvenue) sans dépôt prépayé, via une clé API Vertex AI.")
+            case .claude:
                 Text("L'API Anthropic nécessite un compte console.anthropic.com avec crédit actif.")
             }
         }
@@ -130,6 +161,13 @@ struct SettingsView: View {
                 placeholder: "AIza…",
                 text: $geminiKeyInput,
                 keychainKey: .geminiAPIKey
+            )
+
+            keyRow(
+                title: "Clé API Vertex AI (Google Cloud)",
+                placeholder: "AQ.… ou AIza…",
+                text: $vertexKeyInput,
+                keychainKey: .vertexAPIKey
             )
 
             keyRow(
@@ -365,6 +403,7 @@ struct SettingsView: View {
 
     private func loadInitialState() {
         geminiKeyInput = controller.keychain.load(.geminiAPIKey) ?? ""
+        vertexKeyInput = controller.keychain.load(.vertexAPIKey) ?? ""
         claudeKeyInput = controller.keychain.load(.claudeAPIKey) ?? ""
         elevenLabsKeyInput = controller.keychain.load(.elevenLabsAPIKey) ?? ""
         appleVoices = SpeechSynthesisService.availableFrenchAppleVoices()
