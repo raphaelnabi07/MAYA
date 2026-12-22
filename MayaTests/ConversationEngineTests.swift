@@ -43,7 +43,7 @@ final class ConversationEngineTests: XCTestCase {
         soundCues = MockSoundCues()
         terminateCount = 0
 
-        let schema = Schema([Conversation.self, Message.self, MayaNote.self, MayaMemory.self])
+        let schema = Schema([Conversation.self, Message.self, MayaNote.self, MayaMemory.self, VoiceProfile.self])
         let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
         container = try ModelContainer(for: schema, configurations: [config])
 
@@ -322,6 +322,33 @@ final class ConversationEngineTests: XCTestCase {
     }
 
     @MainActor
+    func testLiveSpeakerIdentificationInjectsRecognizedSpeakerIntoAIContext() async throws {
+        try setUpHarness()
+        defer { tearDownHarness() }
+
+        // Create a synthetic voice sample & enroll Sarah's VoiceProfile
+        var samples = [Float](repeating: 0, count: 16000)
+        for i in 0..<samples.count {
+            let t = Double(i) / 16000.0
+            samples[i] = Float(0.35 * sin(2.0 * .pi * 220.0 * t) + 0.25 * sin(2.0 * .pi * 800.0 * t))
+        }
+        let embedding = try XCTUnwrap(SpeakerFeatureExtractor.extractVoiceprint(samples: samples, sampleRate: 16000))
+        let sarahProfile = VoiceProfile(name: "Sarah", relationship: "Amie", embedding: embedding, sampleCount: 2)
+        container.mainContext.insert(sarahProfile)
+        try container.mainContext.save()
+
+        speech.nextAudioSnapshot = CapturedVoiceAudio(samples: samples, sampleRate: 16000)
+        ai.nextReply = "Salut Sarah, c'est bien toi !"
+
+        await controller.activateStandby()
+        speech.emitTranscript("Maya qui parle", isFinal: true)
+        try await waitUntil { self.tts.spokenTexts.count == 2 && self.controller.phase == .listeningCommand }
+
+        XCTAssertEqual(controller.recognizedSpeaker?.name, "Sarah")
+        XCTAssertTrue(ai.receivedConfigs.last?.memoryContext.contains("Sarah") == true)
+    }
+
+    @MainActor
     func testHardwareTempleTapStartsAndCutsConversationImmediately() async throws {
         try setUpHarness()
         defer { tearDownHarness() }
@@ -445,6 +472,7 @@ private final class MockSpeechRecognition: SpeechRecognitionProviding {
     var activeSessionID: UUID?
     var transcriptHandler: (@MainActor (UUID, String, Bool) -> Void)?
     var errorHandler: (@MainActor (UUID, Error) -> Void)?
+    var nextAudioSnapshot: CapturedVoiceAudio?
 
     func requestPermissions() async -> Bool { permissionGranted }
 
@@ -463,6 +491,10 @@ private final class MockSpeechRecognition: SpeechRecognitionProviding {
         activeSessionID = nil
         transcriptHandler = nil
         errorHandler = nil
+    }
+
+    func snapshotRecentAudio() -> CapturedVoiceAudio? {
+        nextAudioSnapshot
     }
 
     func emitTranscript(_ text: String, isFinal: Bool, overrideSessionID: UUID? = nil) {
@@ -492,6 +524,7 @@ private final class MockSpeechSynthesis: SpeechSynthesisProviding {
 private final class MockAIService: AIServiceProviding, @unchecked Sendable {
     var nextReply = "Réponse par défaut."
     var receivedHistories: [[AIChatTurn]] = []
+    var receivedConfigs: [AIRequestConfig] = []
 
     func generateReply(
         history: [AIChatTurn],
@@ -500,6 +533,7 @@ private final class MockAIService: AIServiceProviding, @unchecked Sendable {
         onToolActivity: (@Sendable (String) -> Void)?
     ) async throws -> AIReplyResult {
         receivedHistories.append(history)
+        receivedConfigs.append(config)
         return AIReplyResult(text: nextReply, usedModel: config.model, usedFallback: false)
     }
 }

@@ -150,6 +150,15 @@ struct HomeView: View {
                     .multilineTextAlignment(.center)
                     .lineLimit(1)
 
+                if let speaker = controller.recognizedSpeaker {
+                    Label("Voix : \(speaker.displayBadge)", systemImage: "person.wave.2")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Color.mayaAccent)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Color.mayaAccent.opacity(0.12), in: Capsule())
+                }
+
                 Text(subtitleTranscript)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)

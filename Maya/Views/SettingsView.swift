@@ -1,8 +1,10 @@
+import SwiftData
 import SwiftUI
 import UIKit
 
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
+    @Query private var voiceProfiles: [VoiceProfile]
     @ObservedObject var controller: MayaAssistantController
     @ObservedObject var settings: AppSettings
 
@@ -20,6 +22,7 @@ struct SettingsView: View {
     @State private var fitbitStatusMessage: String?
     @State private var isConnectingFitbit = false
     @State private var isFitbitConnected = false
+    @State private var showingVoiceProfiles = false
 
     init(controller: MayaAssistantController) {
         self.controller = controller
@@ -53,6 +56,10 @@ struct SettingsView: View {
             .onAppear {
                 loadInitialState()
             }
+            .sheet(isPresented: $showingVoiceProfiles) {
+                VoiceProfilesView(controller: controller)
+                    .preferredColorScheme(settings.themeMode.colorScheme)
+            }
         }
     }
 
@@ -77,10 +84,27 @@ struct SettingsView: View {
             TextField("Ton prénom (ex. Raphaël)", text: $settings.userFirstName)
                 .textInputAutocapitalization(.words)
                 .autocorrectionDisabled()
+
+            Button {
+                showingVoiceProfiles = true
+            } label: {
+                HStack {
+                    Label("Voix connues (reconnaissance)", systemImage: "person.wave.2")
+                        .foregroundStyle(.primary)
+                    Spacer()
+                    Text("\(voiceProfiles.count)")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+            }
         } header: {
-            Text("Profil")
+            Text("Profil & Reconnaissance vocale")
         } footer: {
-            Text("Accueil vocal sans demande immédiate : « \(settings.greetingPrompt) »")
+            Text("Accueil vocal sans demande immédiate : « \(settings.greetingPrompt) ». Enregistre ta voix et celles de tes proches pour que Maya sache qui lui parle.")
         }
         .listRowBackground(Color.mayaCard)
     }

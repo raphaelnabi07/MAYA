@@ -122,7 +122,7 @@ private struct CommandCategory: Identifiable {
             ]
         ),
         CommandCategory(
-            title: "Mémoire & Notes",
+            title: "Mémoire, Voix & Notes",
             systemImage: "doc.text",
             examples: [
                 CommandExample(
@@ -130,8 +130,16 @@ private struct CommandCategory: Identifiable {
                     usage: "Enregistre un souvenir durable consultable dans Notes → Mémoire."
                 ),
                 CommandExample(
-                    phrase: "« De quoi tu te souviens sur moi ? »",
-                    usage: "Rappelle les informations enregistrées dans ta mémoire longue durée."
+                    phrase: "« Oublie que je prends mon café sans sucre »",
+                    usage: "Supprime un souvenir devenu obsolète de la mémoire de Maya."
+                ),
+                CommandExample(
+                    phrase: "« De quoi on a parlé la semaine dernière sur… ? »",
+                    usage: "Recherche dans tout ton historique de conversations passées."
+                ),
+                CommandExample(
+                    phrase: "« Qui est en train de parler ? »",
+                    usage: "Identifie la personne qui parle parmi les voix enregistrées dans Réglages."
                 ),
                 CommandExample(
                     phrase: "« Note que je dois acheter du pain »",

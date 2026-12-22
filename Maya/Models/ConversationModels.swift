@@ -104,15 +104,65 @@ final class MayaNote {
 final class MayaMemory {
     var id: UUID
     var fact: String
+    var category: String = "général"
+    var speakerName: String = ""
     var createdAt: Date
 
     init(
         id: UUID = UUID(),
         fact: String,
+        category: String = "général",
+        speakerName: String = "",
         createdAt: Date = Date()
     ) {
         self.id = id
         self.fact = fact
+        self.category = category
+        self.speakerName = speakerName
         self.createdAt = createdAt
+    }
+}
+
+@Model
+final class VoiceProfile {
+    var id: UUID
+    var name: String
+    var relationship: String = ""
+    var embeddingData: Data
+    var sampleCount: Int
+    var createdAt: Date
+    var updatedAt: Date
+
+    init(
+        id: UUID = UUID(),
+        name: String,
+        relationship: String = "",
+        embedding: [Float],
+        sampleCount: Int = 1,
+        createdAt: Date = Date(),
+        updatedAt: Date = Date()
+    ) {
+        self.id = id
+        self.name = name
+        self.relationship = relationship
+        self.embeddingData = SpeakerFeatureExtractor.encodeEmbedding(embedding)
+        self.sampleCount = sampleCount
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+
+    var embedding: [Float] {
+        get { SpeakerFeatureExtractor.decodeEmbedding(embeddingData) }
+        set { embeddingData = SpeakerFeatureExtractor.encodeEmbedding(newValue) }
+    }
+
+    var snapshot: VoiceProfileSnapshot {
+        VoiceProfileSnapshot(
+            id: id,
+            name: name,
+            relationship: relationship,
+            embedding: embedding,
+            sampleCount: sampleCount
+        )
     }
 }

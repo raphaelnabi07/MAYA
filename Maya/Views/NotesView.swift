@@ -11,8 +11,11 @@ struct NotesView: View {
 
     @State private var selectedTab: Int = 0
     @State private var showingNewNote = false
+    @State private var showingNewMemory = false
     @State private var newTitle = ""
     @State private var newBody = ""
+    @State private var newMemoryFact = ""
+    @State private var newMemorySpeaker = ""
 
     var body: some View {
         NavigationStack {
@@ -42,22 +45,29 @@ struct NotesView: View {
                     Button("Fermer") { dismiss() }
                         .foregroundStyle(Color.mayaAccent)
                 }
-                if selectedTab == 0 {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        if selectedTab == 0 {
                             newTitle = ""
                             newBody = ""
                             showingNewNote = true
-                        } label: {
-                            Image(systemName: "plus")
-                                .foregroundStyle(Color.mayaAccent)
+                        } else {
+                            newMemoryFact = ""
+                            newMemorySpeaker = ""
+                            showingNewMemory = true
                         }
-                        .accessibilityLabel("Nouvelle note")
+                    } label: {
+                        Image(systemName: "plus")
+                            .foregroundStyle(Color.mayaAccent)
                     }
+                    .accessibilityLabel(selectedTab == 0 ? "Nouvelle note" : "Nouveau souvenir")
                 }
             }
             .sheet(isPresented: $showingNewNote) {
                 newNoteSheet
+            }
+            .sheet(isPresented: $showingNewMemory) {
+                newMemorySheet
             }
         }
     }
@@ -132,14 +142,33 @@ struct NotesView: View {
             List {
                 Section {
                     ForEach(memories) { memory in
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: 5) {
                             Text(memory.fact)
                                 .font(.subheadline)
                                 .foregroundStyle(.primary)
-                            Text(memory.createdAt, format: .dateTime.day().month(.abbreviated).year().hour().minute())
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
+                            HStack(spacing: 6) {
+                                if !memory.speakerName.isEmpty {
+                                    Text(memory.speakerName)
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(Color.mayaAccent)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Color.mayaAccent.opacity(0.14), in: Capsule())
+                                }
+                                if !memory.category.isEmpty && memory.category != "général" {
+                                    Text(memory.category)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Color.mayaCardSub, in: Capsule())
+                                }
+                                Spacer()
+                                Text(memory.createdAt, format: .dateTime.day().month(.abbreviated).year().hour().minute())
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                            }
                         }
                         .padding(.vertical, 3)
                         .listRowBackground(Color.mayaCard)
@@ -184,6 +213,42 @@ struct NotesView: View {
                         modelContext.insert(note)
                         try? modelContext.save()
                         showingNewNote = false
+                    }
+                    .foregroundStyle(Color.mayaAccent)
+                }
+            }
+        }
+    }
+
+    private var newMemorySheet: some View {
+        NavigationStack {
+            Form {
+                TextField("Information à retenir (ex. Prend son café sans sucre)", text: $newMemoryFact)
+                    .listRowBackground(Color.mayaCard)
+                TextField("Personne concernée (optionnel, ex. Raphaël)", text: $newMemorySpeaker)
+                    .textInputAutocapitalization(.words)
+                    .listRowBackground(Color.mayaCard)
+            }
+            .scrollContentBackground(.hidden)
+            .background(Color.mayaBackground)
+            .navigationTitle("Nouveau souvenir")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Annuler") { showingNewMemory = false }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Enregistrer") {
+                        let cleanFact = newMemoryFact.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !cleanFact.isEmpty else { return }
+                        let mem = MayaMemory(
+                            fact: cleanFact,
+                            category: "manuel",
+                            speakerName: newMemorySpeaker.trimmingCharacters(in: .whitespacesAndNewlines)
+                        )
+                        modelContext.insert(mem)
+                        try? modelContext.save()
+                        showingNewMemory = false
                     }
                     .foregroundStyle(Color.mayaAccent)
                 }

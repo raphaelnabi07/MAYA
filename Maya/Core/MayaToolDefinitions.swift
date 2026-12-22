@@ -217,13 +217,21 @@ enum MayaToolDefinitions {
             ],
             [
                 "name": "save_memory",
-                "description": "Mémorise durablement un fait personnel, une préférence ou une information importante que l'utilisateur veut que Maya retienne d'une session à l'autre.",
+                "description": "Mémorise durablement un fait personnel, une préférence, une habitude, un projet ou une information sur une personne pour que Maya s'en souvienne dans toutes les futures conversations.",
                 "parameters": [
                     "type": "OBJECT",
                     "properties": [
                         "fact": [
                             "type": "STRING",
                             "description": "Fait concis à retenir (ex. « Préfère le café sans sucre », « Habite à Lyon »)."
+                        ],
+                        "category": [
+                            "type": "STRING",
+                            "description": "Catégorie optionnelle : préférence, personne, projet, habitude, santé ou général."
+                        ],
+                        "speaker_name": [
+                            "type": "STRING",
+                            "description": "Prénom de la personne concernée (laisser vide si c'est le propriétaire ou général)."
                         ]
                     ],
                     "required": ["fact"]
@@ -231,15 +239,47 @@ enum MayaToolDefinitions {
             ],
             [
                 "name": "recall_memories",
-                "description": "Consulte la mémoire longue durée de Maya pour retrouver des faits ou préférences mémorisés précédemment.",
+                "description": "Consulte la mémoire longue durée de Maya pour retrouver des faits, préférences ou informations sur une personne.",
                 "parameters": [
                     "type": "OBJECT",
                     "properties": [
                         "query": [
                             "type": "STRING",
                             "description": "Mot-clé optionnel pour filtrer les souvenirs (laisser vide pour tout lire)."
+                        ],
+                        "speaker_name": [
+                            "type": "STRING",
+                            "description": "Prénom optionnel pour filtrer les souvenirs liés à une personne précise."
                         ]
                     ]
+                ]
+            ],
+            [
+                "name": "forget_memory",
+                "description": "Supprime un souvenir obsolète ou erroné de la mémoire longue durée de Maya lorsque l'utilisateur demande d'oublier une information.",
+                "parameters": [
+                    "type": "OBJECT",
+                    "properties": [
+                        "query": [
+                            "type": "STRING",
+                            "description": "Mot-clé identifiant le souvenir à oublier."
+                        ]
+                    ],
+                    "required": ["query"]
+                ]
+            ],
+            [
+                "name": "search_conversation_history",
+                "description": "Recherche dans tout l'historique des conversations passées avec Maya (pour retrouver une réponse, une date, une idée ou un échange antérieur).",
+                "parameters": [
+                    "type": "OBJECT",
+                    "properties": [
+                        "query": [
+                            "type": "STRING",
+                            "description": "Mot-clé ou sujet à rechercher dans les conversations passées."
+                        ]
+                    ],
+                    "required": ["query"]
                 ]
             ]
         ])
@@ -267,6 +307,8 @@ enum MayaToolDefinitions {
         case "get_device_status": return "Vérification de l'iPhone…"
         case "save_memory": return "Mémorisation…"
         case "recall_memories": return "Lecture de la mémoire…"
+        case "forget_memory": return "Mise à jour de la mémoire…"
+        case "search_conversation_history": return "Recherche dans l'historique…"
         default: return "Action en cours…"
         }
     }

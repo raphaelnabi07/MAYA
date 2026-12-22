@@ -27,12 +27,18 @@ protocol SpeechRecognitionProviding: AnyObject {
         onError: @escaping @MainActor (UUID, Error) -> Void
     ) throws -> UUID
     func stopListening()
+    func snapshotRecentAudio() -> CapturedVoiceAudio?
+}
+
+extension SpeechRecognitionProviding {
+    func snapshotRecentAudio() -> CapturedVoiceAudio? { nil }
 }
 
 @MainActor
 final class SpeechRecognitionService: SpeechRecognitionProviding {
     private let audioEngine = AVAudioEngine()
     private let locale = Locale(identifier: "fr-FR")
+    private let audioCollector = AudioSampleCollector(maxDurationSeconds: 4.5)
 
     private var speechRecognizer: SFSpeechRecognizer?
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
@@ -81,7 +87,13 @@ final class SpeechRecognitionService: SpeechRecognitionProviding {
             throw SpeechRecognitionError.invalidAudioFormat
         }
 
-        Self.installAudioTap(on: inputNode, format: format, request: request)
+        audioCollector.reset()
+        Self.installAudioTap(
+            on: inputNode,
+            format: format,
+            request: request,
+            collector: audioCollector
+        )
 
         audioEngine.prepare()
         try audioEngine.start()
@@ -112,16 +124,22 @@ final class SpeechRecognitionService: SpeechRecognitionProviding {
         recognitionTask = nil
     }
 
+    func snapshotRecentAudio() -> CapturedVoiceAudio? {
+        audioCollector.snapshot()
+    }
+
     // MARK: - Nonisolated Callback Builders (Swift Concurrency safe)
 
     private nonisolated static func installAudioTap(
         on inputNode: AVAudioInputNode,
         format: AVAudioFormat,
-        request: SFSpeechAudioBufferRecognitionRequest
+        request: SFSpeechAudioBufferRecognitionRequest,
+        collector: AudioSampleCollector
     ) {
         inputNode.removeTap(onBus: 0)
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
             request.append(buffer)
+            collector.append(pcmBuffer: buffer)
         }
     }
 

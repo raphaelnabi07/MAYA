@@ -17,6 +17,7 @@ final class MayaAssistantController: ObservableObject {
     @Published private(set) var audioRoute: AudioRouteInfo = .defaultPhone
     @Published private(set) var glassesState: GlassesConnectionState = .sdkNotInstalled
     @Published private(set) var activeConversation: Conversation?
+    @Published private(set) var recognizedSpeaker: SpeakerIdentificationResult?
 
     // MARK: - Dependencies
 
@@ -33,6 +34,7 @@ final class MayaAssistantController: ObservableObject {
     let fitbitService: FitbitProviding
     let toolsExecutor: MayaToolsExecuting
     let soundCues: SoundCuePlaying
+    let speakerRecognition: SpeakerRecognitionProviding
     private let terminateApp: @MainActor () -> Void
 
     private var modelContext: ModelContext?
@@ -71,6 +73,7 @@ final class MayaAssistantController: ObservableObject {
         fitbitService: FitbitProviding? = nil,
         toolsExecutor: MayaToolsExecuting? = nil,
         soundCues: SoundCuePlaying? = nil,
+        speakerRecognition: SpeakerRecognitionProviding = SpeakerRecognitionService(),
         terminateApp: (@MainActor () -> Void)? = nil,
         endOfUtteranceSilence: TimeInterval = 1.8,
         spokenPointConfirmDelay: TimeInterval = 0.35,
@@ -102,6 +105,7 @@ final class MayaAssistantController: ObservableObject {
             audioRouteProvider: { resolvedAudio.currentRoute.summary }
         )
         self.soundCues = soundCues ?? SoundCueManager()
+        self.speakerRecognition = speakerRecognition
         self.terminateApp = terminateApp ?? {
             UIApplication.shared.perform(NSSelectorFromString("suspend"))
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
@@ -196,6 +200,7 @@ final class MayaAssistantController: ObservableObject {
         remoteCommands.deactivate()
         audioSession.deactivate()
         activeConversation = nil
+        recognizedSpeaker = nil
         liveTranscript = ""
         pendingWakeMatch = nil
         currentCommandTranscript = ""
@@ -224,6 +229,22 @@ final class MayaAssistantController: ObservableObject {
         Task { @MainActor [weak self] in
             await self?.startManualConversation()
         }
+    }
+
+    /// Temporarily releases the microphone so the user can record a voiceprint in VoiceProfilesView.
+    func suspendListeningForVoiceEnrollment() -> Bool {
+        let wasStandby = isStandbyEnabled
+        cancelAllTasksAndStopListening()
+        soundCues.stopThinkingPulse()
+        speechSynthesis.stop()
+        try? audioSession.configureAndActivate()
+        return wasStandby
+    }
+
+    /// Resumes continuous standby after recording a voiceprint.
+    func resumeListeningAfterVoiceEnrollment(wasStandby: Bool) {
+        guard wasStandby && isStandbyEnabled && !settings.standbyManuallyDisabled else { return }
+        enterStandbyListening()
     }
 
     /// Tests the currently configured voice from Settings.
@@ -408,6 +429,7 @@ final class MayaAssistantController: ObservableObject {
     private func commitPendingWakeWord() {
         guard let match = pendingWakeMatch else { return }
         pendingWakeMatch = nil
+        identifyCurrentSpeakerFromRecentAudio(resetIfUnmatched: true)
         cancelTimersAndStopListening()
 
         let generation = UUID()
@@ -598,6 +620,7 @@ final class MayaAssistantController: ObservableObject {
     private func commitCommandTranscript(generation: UUID) {
         let finalPrompt = currentCommandTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
         currentCommandTranscript = ""
+        identifyCurrentSpeakerFromRecentAudio(resetIfUnmatched: false)
         cancelTimersAndStopListening()
 
         guard !finalPrompt.isEmpty else {
@@ -748,7 +771,10 @@ final class MayaAssistantController: ObservableObject {
         }
 
         let apiKey = keychain.load(.vertexAPIKey) ?? ""
-        let memoryContext = toolsExecutor.buildMemoryContextSummary(excludingConversationID: conversation.id)
+        let memoryContext = toolsExecutor.buildMemoryContextSummary(
+            excludingConversationID: conversation.id,
+            activeSpeaker: recognizedSpeaker
+        )
 
         let config = AIRequestConfig(
             model: settings.vertexModel,
@@ -827,6 +853,7 @@ final class MayaAssistantController: ObservableObject {
         soundCues.stopThinkingPulse()
         speechSynthesis.stop()
         activeConversation = nil
+        recognizedSpeaker = nil
         activeToolLabel = nil
         pendingWakeMatch = nil
         currentCommandTranscript = ""
@@ -851,6 +878,7 @@ final class MayaAssistantController: ObservableObject {
         remoteCommands.deactivate()
         audioSession.deactivate()
         activeConversation = nil
+        recognizedSpeaker = nil
         activeToolLabel = nil
         pendingWakeMatch = nil
         currentCommandTranscript = ""
@@ -858,6 +886,29 @@ final class MayaAssistantController: ObservableObject {
         phase = .idle
         try? modelContext?.save()
         terminateApp()
+    }
+
+    // MARK: - On-Device Speaker Identification
+
+    private func identifyCurrentSpeakerFromRecentAudio(resetIfUnmatched: Bool) {
+        guard let audio = speechRecognition.snapshotRecentAudio(),
+              let context = modelContext else {
+            if resetIfUnmatched { recognizedSpeaker = nil }
+            return
+        }
+
+        let profiles = (try? context.fetch(FetchDescriptor<VoiceProfile>())) ?? []
+        guard !profiles.isEmpty else {
+            recognizedSpeaker = nil
+            return
+        }
+
+        let snapshots = profiles.map(\.snapshot)
+        if let match = speakerRecognition.identifySpeaker(from: audio, profiles: snapshots) {
+            recognizedSpeaker = match
+        } else if resetIfUnmatched {
+            recognizedSpeaker = nil
+        }
     }
 
     private func restartCurrentListeningAfterRouteChange() {

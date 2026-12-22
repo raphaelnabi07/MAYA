@@ -4,11 +4,17 @@ import SwiftData
 @MainActor
 protocol MayaToolsExecuting: AnyObject {
     func execute(_ call: AIToolCall) async -> String
-    func buildMemoryContextSummary(excludingConversationID: UUID?) -> String
+    func buildMemoryContextSummary(
+        excludingConversationID: UUID?,
+        activeSpeaker: SpeakerIdentificationResult?
+    ) -> String
 }
 
 extension MayaToolsExecuting {
-    func buildMemoryContextSummary(excludingConversationID: UUID?) -> String {
+    func buildMemoryContextSummary(
+        excludingConversationID: UUID?,
+        activeSpeaker: SpeakerIdentificationResult?
+    ) -> String {
         ""
     }
 }
@@ -203,10 +209,23 @@ final class MayaToolsExecutor: MayaToolsExecuting {
                 return "Date/heure : \(status.localDateTimeFormatted) | Batterie iPhone : \(bat) | Audio : \(status.audioRoute)."
 
             case "save_memory":
-                return saveMemory(fact: call.stringArg("fact"))
+                return saveMemory(
+                    fact: call.stringArg("fact"),
+                    category: call.stringArg("category"),
+                    speakerName: call.stringArg("speaker_name")
+                )
 
             case "recall_memories":
-                return recallMemories(query: call.stringArg("query"))
+                return recallMemories(
+                    query: call.stringArg("query"),
+                    speakerName: call.stringArg("speaker_name")
+                )
+
+            case "forget_memory":
+                return forgetMemory(query: call.stringArg("query"))
+
+            case "search_conversation_history":
+                return searchConversationHistory(query: call.stringArg("query"))
 
             default:
                 return "Outil non reconnu : \(call.name)."
@@ -276,22 +295,53 @@ final class MayaToolsExecutor: MayaToolsExecuting {
         return "Note « \(deletedTitle) » supprimée."
     }
 
-    // MARK: - Persistent Cross-Session Memory
+    // MARK: - Persistent Cross-Session Memory & Speaker Context
 
-    func buildMemoryContextSummary(excludingConversationID: UUID?) -> String {
+    func buildMemoryContextSummary(
+        excludingConversationID: UUID?,
+        activeSpeaker: SpeakerIdentificationResult? = nil
+    ) -> String {
         guard let context = modelContext else { return "" }
         var sections: [String] = []
+
+        if let speaker = activeSpeaker {
+            let rel = speaker.relationship.isEmpty ? "" : " (\(speaker.relationship))"
+            sections.append("Interlocuteur vocal identifié en ce moment : \(speaker.name)\(rel) — confiance \(speaker.confidencePercent) %.")
+        }
+
+        let voiceDescriptor = FetchDescriptor<VoiceProfile>(sortBy: [SortDescriptor(\.name)])
+        let enrolledVoices = (try? context.fetch(voiceDescriptor)) ?? []
+        if !enrolledVoices.isEmpty {
+            let people = enrolledVoices.map { p in
+                p.relationship.isEmpty ? p.name : "\(p.name) (\(p.relationship))"
+            }
+            sections.append("Voix enregistrées dans Maya : " + people.joined(separator: ", ") + ".")
+        }
 
         let memDescriptor = FetchDescriptor<MayaMemory>(sortBy: [SortDescriptor(\.createdAt, order: .reverse)])
         let memories = (try? context.fetch(memDescriptor)) ?? []
         if !memories.isEmpty {
-            let lines = memories.prefix(20).map { "- \($0.fact)" }
-            sections.append("Faits mémorisés sur l'utilisateur :\n" + lines.joined(separator: "\n"))
+            // Prioritize memories linked to the currently recognized speaker first, then general memories.
+            let prioritized: [MayaMemory]
+            if let speakerName = activeSpeaker?.name, !speakerName.isEmpty {
+                let forSpeaker = memories.filter { $0.speakerName.caseInsensitiveCompare(speakerName) == .orderedSame }
+                let others = memories.filter { $0.speakerName.caseInsensitiveCompare(speakerName) != .orderedSame }
+                prioritized = Array((forSpeaker + others).prefix(30))
+            } else {
+                prioritized = Array(memories.prefix(30))
+            }
+
+            let lines = prioritized.map { mem -> String in
+                let who = mem.speakerName.isEmpty ? "" : "[\(mem.speakerName)] "
+                let cat = mem.category.isEmpty || mem.category == "général" ? "" : "(\(mem.category)) "
+                return "- \(who)\(cat)\(mem.fact)"
+            }
+            sections.append("Mémoire longue durée :\n" + lines.joined(separator: "\n"))
         }
 
         let convDescriptor = FetchDescriptor<Conversation>(sortBy: [SortDescriptor(\.updatedAt, order: .reverse)])
         let conversations = (try? context.fetch(convDescriptor)) ?? []
-        let recentPast = conversations.filter { $0.id != excludingConversationID && !$0.messages.isEmpty }.prefix(5)
+        let recentPast = conversations.filter { $0.id != excludingConversationID && !$0.messages.isEmpty }.prefix(8)
         if !recentPast.isEmpty {
             let summaries = recentPast.compactMap { conv -> String? in
                 let sorted = conv.sortedMessages
@@ -312,7 +362,7 @@ final class MayaToolsExecutor: MayaToolsExecuting {
         return sections.joined(separator: "\n\n")
     }
 
-    private func saveMemory(fact: String) -> String {
+    private func saveMemory(fact: String, category: String, speakerName: String) -> String {
         guard let context = modelContext else {
             return "La mémoire n'est pas initialisée."
         }
@@ -321,37 +371,120 @@ final class MayaToolsExecutor: MayaToolsExecuting {
             return "Information à mémoriser vide."
         }
 
+        let cleanCat = category.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanSpeaker = speakerName.trimmingCharacters(in: .whitespacesAndNewlines)
+
         let existing = (try? context.fetch(FetchDescriptor<MayaMemory>())) ?? []
-        if existing.contains(where: { $0.fact.caseInsensitiveCompare(cleaned) == .orderedSame }) {
+        if existing.contains(where: {
+            $0.fact.caseInsensitiveCompare(cleaned) == .orderedSame &&
+            $0.speakerName.caseInsensitiveCompare(cleanSpeaker) == .orderedSame
+        }) {
             return "Déjà mémorisé : « \(cleaned) »."
         }
 
-        let memory = MayaMemory(fact: cleaned)
+        let memory = MayaMemory(
+            fact: cleaned,
+            category: cleanCat.isEmpty ? "général" : cleanCat,
+            speakerName: cleanSpeaker
+        )
         context.insert(memory)
         try? context.save()
-        return "Mémorisé : « \(cleaned) »."
+        let suffix = cleanSpeaker.isEmpty ? "" : " (pour \(cleanSpeaker))"
+        return "Mémorisé\(suffix) : « \(cleaned) »."
     }
 
-    private func recallMemories(query: String) -> String {
+    private func recallMemories(query: String, speakerName: String) -> String {
         guard let context = modelContext else {
             return "La mémoire n'est pas initialisée."
         }
         let descriptor = FetchDescriptor<MayaMemory>(sortBy: [SortDescriptor(\.createdAt, order: .reverse)])
         let allMemories = (try? context.fetch(descriptor)) ?? []
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedSpeaker = speakerName.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        let filtered: [MayaMemory]
-        if trimmed.isEmpty {
-            filtered = Array(allMemories.prefix(20))
-        } else {
-            filtered = allMemories.filter { $0.fact.localizedCaseInsensitiveContains(trimmed) }
+        var filtered = allMemories
+        if !trimmedSpeaker.isEmpty {
+            filtered = filtered.filter {
+                $0.speakerName.localizedCaseInsensitiveContains(trimmedSpeaker) ||
+                $0.fact.localizedCaseInsensitiveContains(trimmedSpeaker)
+            }
+        }
+        if !trimmedQuery.isEmpty {
+            filtered = filtered.filter {
+                $0.fact.localizedCaseInsensitiveContains(trimmedQuery) ||
+                $0.category.localizedCaseInsensitiveContains(trimmedQuery)
+            }
         }
 
         if filtered.isEmpty {
-            return trimmed.isEmpty ? "Aucun souvenir enregistré." : "Aucun souvenir trouvé pour « \(trimmed) »."
+            return trimmedQuery.isEmpty && trimmedSpeaker.isEmpty
+                ? "Aucun souvenir enregistré."
+                : "Aucun souvenir trouvé pour cette recherche."
         }
 
-        return "Souvenirs enregistrés :\n" + filtered.map { "- \($0.fact)" }.joined(separator: "\n")
+        let lines = filtered.prefix(25).map { mem -> String in
+            let who = mem.speakerName.isEmpty ? "" : "[\(mem.speakerName)] "
+            return "- \(who)\(mem.fact)"
+        }
+        return "Souvenirs enregistrés :\n" + lines.joined(separator: "\n")
+    }
+
+    private func forgetMemory(query: String) -> String {
+        guard let context = modelContext else {
+            return "La mémoire n'est pas initialisée."
+        }
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return "Précise ce que je dois oublier."
+        }
+
+        let allMemories = (try? context.fetch(FetchDescriptor<MayaMemory>())) ?? []
+        let matches = allMemories.filter {
+            $0.fact.localizedCaseInsensitiveContains(trimmed) ||
+            $0.speakerName.localizedCaseInsensitiveContains(trimmed)
+        }
+        guard !matches.isEmpty else {
+            return "Aucun souvenir trouvé correspondant à « \(trimmed) »."
+        }
+
+        for item in matches {
+            context.delete(item)
+        }
+        try? context.save()
+        return matches.count == 1
+            ? "Souvenir oublié : « \(matches[0].fact) »."
+            : "\(matches.count) souvenirs oubliés concernant « \(trimmed) »."
+    }
+
+    private func searchConversationHistory(query: String) -> String {
+        guard let context = modelContext else {
+            return "L'historique n'est pas initialisé."
+        }
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return "Précise un mot-clé à rechercher dans l'historique."
+        }
+
+        let descriptor = FetchDescriptor<Conversation>(sortBy: [SortDescriptor(\.updatedAt, order: .reverse)])
+        let conversations = (try? context.fetch(descriptor)) ?? []
+        let df = Self.frenchDateTimeFormatter()
+
+        var hits: [String] = []
+        for conv in conversations {
+            let matchingMsgs = conv.sortedMessages.filter {
+                $0.content.localizedCaseInsensitiveContains(trimmed)
+            }
+            if !matchingMsgs.isEmpty || conv.title.localizedCaseInsensitiveContains(trimmed) {
+                let snippet = matchingMsgs.first.map { String($0.content.prefix(120)) } ?? conv.previewText
+                hits.append("- [\(df.string(from: conv.updatedAt))] \(conv.title) : « \(snippet) »")
+                if hits.count >= 8 { break }
+            }
+        }
+
+        if hits.isEmpty {
+            return "Aucune conversation passée trouvée pour « \(trimmed) »."
+        }
+        return "Extraits de conversations passées :\n" + hits.joined(separator: "\n")
     }
 
     private static func frenchDateTimeFormatter() -> DateFormatter {

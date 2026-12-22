@@ -25,8 +25,9 @@
   - Design épuré, sobre et sans emoji (100 % SF Symbols & typographie iPhone), avec sélecteur de thème **Sombre / Clair / Système** dans les Réglages.
   - Accès rapide en haut à droite vers **Notes & Mémoire**, **Commandes & Usages** (guide complet de tout ce qu'on peut demander à Maya) et **Réglages**.
   - Basculement instantané d'**ElevenLabs** vers ta **voix Apple gratuite** dès que les crédits tombent à zéro.
-- **Mémoire inter-sessions (v2.1)** :
-  - Maya se souvient du fil de la conversation en cours, injecte automatiquement tes **5 dernières requêtes** dans son contexte, et dispose d'une **mémoire longue durée** (*« Maya, retiens que je prends mon café sans sucre »*), consultable et supprimable dans l'onglet **Notes → Mémoire**.
+- **Mémoire active & Reconnaissance des voix (v3.1)** :
+  - **Mémoire sur 4 niveaux** : fil de la conversation en cours, résumé automatique des **8 dernières sessions**, **mémoire longue durée par personne** (*« Retiens que… »*, *« Oublie que… »*, ajout/suppression dans **Notes → Mémoire**), et **recherche dans tout l'historique** (*« De quoi on a parlé la semaine dernière sur… ? »*).
+  - **Reconnaissance vocale des personnes 100 % locale sur iPhone** (empreinte acoustique MFCC + F0 via `Accelerate`) : enregistre ta voix et celles de tes proches (4 s) dans **Réglages → Voix connues** pour que Maya identifie qui lui parle (iPhone, AirPods ou Ray-Ban Meta) et adapte ses réponses et sa mémoire.
 - **Commandes photo & sauvegarde automatique dans la galerie (v2.2)** :
   - **Prise de photo directe** (*« Maya, prends une photo »*, *« fais une photo »*) : prend la photo (caméra arrière iPhone ou lunettes Ray-Ban Meta), l'enregistre automatiquement dans ta **galerie Photos iPhone** et confirme *« Photo enregistrée dans ta galerie. »*.
   - **Galerie** (*« analyse la dernière photo de ma galerie »*) : lit la dernière image via PhotoKit, la redimensionne à **1280 px max (JPEG)** et l'envoie à l'IA avec ta question.

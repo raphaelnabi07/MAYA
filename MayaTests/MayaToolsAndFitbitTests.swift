@@ -105,7 +105,7 @@ final class MayaToolsAndFitbitTests: XCTestCase {
         let contactsMock = MockContactsProvider()
         let fitbitMock = MockFitbitProvider()
 
-        let schema = Schema([Conversation.self, Message.self, MayaNote.self, MayaMemory.self])
+        let schema = Schema([Conversation.self, Message.self, MayaNote.self, MayaMemory.self, VoiceProfile.self])
         let container = try ModelContainer(
             for: schema,
             configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)]
@@ -174,13 +174,31 @@ final class MayaToolsAndFitbitTests: XCTestCase {
         XCTAssertTrue(devRes.contains("84 %"))
         XCTAssertTrue(devRes.contains("Ray-Ban Meta"))
 
-        // 8. Persistent Cross-Session Memory (save_memory, deduplication, recall_memories, context summary)
-        let savedMem = await executor.execute(AIToolCall(name: "save_memory", arguments: ["fact": "Prend son café sans sucre"]))
+        // 8. Persistent Cross-Session Memory (save_memory, deduplication, recall, forget, history search, speaker context)
+        let savedMem = await executor.execute(AIToolCall(name: "save_memory", arguments: [
+            "fact": "Prend son café sans sucre",
+            "category": "préférence",
+            "speaker_name": "Raphaël"
+        ]))
         XCTAssertTrue(savedMem.contains("Mémorisé"))
-        let dupMem = await executor.execute(AIToolCall(name: "save_memory", arguments: ["fact": "prend son café sans sucre"]))
+        let dupMem = await executor.execute(AIToolCall(name: "save_memory", arguments: [
+            "fact": "prend son café sans sucre",
+            "speaker_name": "Raphaël"
+        ]))
         XCTAssertTrue(dupMem.contains("Déjà mémorisé"))
-        let recalled = await executor.execute(AIToolCall(name: "recall_memories", arguments: ["query": "café"]))
+        let recalled = await executor.execute(AIToolCall(name: "recall_memories", arguments: [
+            "query": "café",
+            "speaker_name": "Raphaël"
+        ]))
         XCTAssertTrue(recalled.contains("Prend son café sans sucre"))
+
+        let tempMem = await executor.execute(AIToolCall(name: "save_memory", arguments: [
+            "fact": "Aime la pluie",
+            "speaker_name": "Sarah"
+        ]))
+        XCTAssertTrue(tempMem.contains("Sarah"))
+        let forgot = await executor.execute(AIToolCall(name: "forget_memory", arguments: ["query": "pluie"]))
+        XCTAssertTrue(forgot.contains("oublié"))
 
         let pastConv = Conversation(title: "Météo Lyon")
         container.mainContext.insert(pastConv)
@@ -191,7 +209,21 @@ final class MayaToolsAndFitbitTests: XCTestCase {
         pastConv.messages.append(contentsOf: [q, a])
         try? container.mainContext.save()
 
-        let summary = executor.buildMemoryContextSummary(excludingConversationID: nil)
+        let historyHit = await executor.execute(AIToolCall(name: "search_conversation_history", arguments: ["query": "Lyon"]))
+        XCTAssertTrue(historyHit.contains("Météo Lyon"))
+
+        let activeSpeaker = SpeakerIdentificationResult(
+            profileID: UUID(),
+            name: "Raphaël",
+            relationship: "Propriétaire",
+            similarity: 0.91
+        )
+        let summary = executor.buildMemoryContextSummary(
+            excludingConversationID: nil,
+            activeSpeaker: activeSpeaker
+        )
+        XCTAssertTrue(summary.contains("Raphaël"))
+        XCTAssertTrue(summary.contains("91 %"))
         XCTAssertTrue(summary.contains("Prend son café sans sucre"))
         XCTAssertTrue(summary.contains("Quel temps à Lyon ?"))
     }
