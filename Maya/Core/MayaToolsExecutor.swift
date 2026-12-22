@@ -27,6 +27,7 @@ final class MayaToolsExecutor: MayaToolsExecuting {
     private let alarmService: AlarmTimerProviding
     private let contactsService: ContactsAndActionsProviding
     private let fitbitService: FitbitProviding
+    private let locationReminderService: LocationReminderProviding
     private let audioRouteProvider: @MainActor () -> String
 
     private var modelContext: ModelContext?
@@ -38,6 +39,7 @@ final class MayaToolsExecutor: MayaToolsExecuting {
         alarmService: AlarmTimerProviding,
         contactsService: ContactsAndActionsProviding,
         fitbitService: FitbitProviding,
+        locationReminderService: LocationReminderProviding? = nil,
         audioRouteProvider: @escaping @MainActor () -> String
     ) {
         self.settings = settings
@@ -46,6 +48,7 @@ final class MayaToolsExecutor: MayaToolsExecuting {
         self.alarmService = alarmService
         self.contactsService = contactsService
         self.fitbitService = fitbitService
+        self.locationReminderService = locationReminderService ?? LocationReminderService()
         self.audioRouteProvider = audioRouteProvider
     }
 
@@ -188,6 +191,7 @@ final class MayaToolsExecutor: MayaToolsExecuting {
             case "trigger_phone_action":
                 let action = call.stringArg("action").lowercased()
                 let target = call.stringArg("target")
+                let subject = call.stringArg("subject")
                 let body = call.stringArg("message_body")
                 switch action {
                 case "call":
@@ -196,12 +200,48 @@ final class MayaToolsExecutor: MayaToolsExecuting {
                 case "sms":
                     let ok = await contactsService.openSMS(phoneNumber: target, messageBody: body.isEmpty ? nil : body)
                     return ok ? "Message SMS préparé pour \(target)." : "Impossible d'ouvrir Messages pour \(target)."
+                case "whatsapp":
+                    let ok = await contactsService.openWhatsAppDraft(phoneNumber: target, messageBody: body.isEmpty ? nil : body)
+                    return ok ? "Brouillon WhatsApp ouvert pour \(target)." : "Impossible d'ouvrir WhatsApp sur l'iPhone."
+                case "email", "mail":
+                    let ok = await contactsService.openEmailDraft(recipient: target, subject: subject, body: body)
+                    return ok ? "Brouillon e-mail ouvert dans Mail pour \(target)." : "Impossible d'ouvrir Apple Mail."
                 case "maps":
                     let ok = await contactsService.openMapsDirections(destination: target)
                     return ok ? "Itinéraire Apple Plans ouvert vers \(target)." : "Impossible d'ouvrir Plans vers \(target)."
                 default:
-                    return "Action inconnue : \(action). Utilise call, sms ou maps."
+                    return "Action inconnue : \(action). Utilise call, sms, whatsapp, email ou maps."
                 }
+
+            case "control_media":
+                return contactsService.controlMedia(action: call.stringArg("action"))
+
+            case "log_habit":
+                let qtyRaw = Double(call.stringArg("quantity").replacingOccurrences(of: ",", with: ".")) ?? 1.0
+                return logHabit(
+                    habitType: call.stringArg("habit_type"),
+                    quantity: max(0.1, qtyRaw),
+                    unit: call.stringArg("unit"),
+                    note: call.stringArg("note")
+                )
+
+            case "get_habits_summary":
+                let days = max(1, call.intArg("days") ?? 7)
+                return getHabitsSummary(days: days)
+
+            case "get_meals_summary":
+                let days = max(1, call.intArg("days") ?? 1)
+                return getMealsSummary(days: days)
+
+            case "create_location_reminder":
+                return try await createLocationReminder(
+                    title: call.stringArg("title"),
+                    placeName: call.stringArg("place_name"),
+                    onExit: call.boolArg("on_exit")
+                )
+
+            case "find_saved_spot":
+                return await findSavedSpot(openMaps: call.boolArg("open_maps"))
 
             case "get_device_status":
                 let status = contactsService.getDeviceStatus(audioRoute: audioRouteProvider())
@@ -485,6 +525,123 @@ final class MayaToolsExecutor: MayaToolsExecuting {
             return "Aucune conversation passée trouvée pour « \(trimmed) »."
         }
         return "Extraits de conversations passées :\n" + hits.joined(separator: "\n")
+    }
+
+    // MARK: - v4.0 Habits, Meals, Location Reminders & Saved Car Spot
+
+    private func logHabit(habitType: String, quantity: Double, unit: String, note: String) -> String {
+        guard let context = modelContext else { return "Stockage non initialisé." }
+        let cleanType = habitType.isEmpty ? "eau" : habitType.lowercased()
+        let resolvedUnit: String
+        if !unit.isEmpty {
+            resolvedUnit = unit
+        } else if cleanType.contains("eau") || cleanType.contains("hydrat") {
+            resolvedUnit = "verre"
+        } else if cleanType.contains("sport") || cleanType.contains("seance") || cleanType.contains("séance") {
+            resolvedUnit = "séance"
+        } else {
+            resolvedUnit = "fois"
+        }
+
+        let entry = HabitEntry(habitType: cleanType, quantity: quantity, unit: resolvedUnit, note: note)
+        context.insert(entry)
+        try? context.save()
+
+        if cleanType.contains("eau") || cleanType.contains("hydrat") {
+            let startOfDay = Calendar.current.startOfDay(for: Date())
+            let all = (try? context.fetch(FetchDescriptor<HabitEntry>())) ?? []
+            let totalToday = all
+                .filter { $0.createdAt >= startOfDay && ($0.habitType.contains("eau") || $0.habitType.contains("hydrat")) }
+                .reduce(0.0) { $0 + $1.quantity }
+            return "Verre d'eau enregistré (\(Int(round(totalToday))) / \(settings.dailyWaterGoal) aujourd'hui)."
+        }
+        return "Habitude enregistrée : \(cleanType) (\(Int(round(quantity))) \(resolvedUnit))."
+    }
+
+    private func getHabitsSummary(days: Int) -> String {
+        guard let context = modelContext else { return "Stockage non initialisé." }
+        let startOfDay = Calendar.current.startOfDay(for: Date())
+        let cutoff = Calendar.current.date(byAdding: .day, value: -(days - 1), to: startOfDay) ?? startOfDay
+        let all = (try? context.fetch(FetchDescriptor<HabitEntry>(sortBy: [SortDescriptor(\.createdAt, order: .reverse)]))) ?? []
+        let window = all.filter { $0.createdAt >= cutoff }
+
+        let waterToday = all
+            .filter { $0.createdAt >= startOfDay && ($0.habitType.contains("eau") || $0.habitType.contains("hydrat")) }
+            .reduce(0.0) { $0 + $1.quantity }
+        let workouts = window.filter {
+            $0.habitType.contains("sport") || $0.habitType.contains("muscu") || $0.habitType.contains("course")
+        }.count
+
+        return "Hydratation aujourd'hui : \(Int(round(waterToday))) / \(settings.dailyWaterGoal) verres. Séances de sport sur \(days) jour(s) : \(workouts). Total habitudes notées : \(window.count)."
+    }
+
+    private func getMealsSummary(days: Int) -> String {
+        guard let context = modelContext else { return "Stockage non initialisé." }
+        let startOfDay = Calendar.current.startOfDay(for: Date())
+        let cutoff = Calendar.current.date(byAdding: .day, value: -(days - 1), to: startOfDay) ?? startOfDay
+        let all = (try? context.fetch(FetchDescriptor<MealEntry>(sortBy: [SortDescriptor(\.createdAt, order: .reverse)]))) ?? []
+        let filtered = all.filter { $0.createdAt >= cutoff }
+        if filtered.isEmpty {
+            return "Aucun repas enregistré sur les \(days) dernier(s) jour(s)."
+        }
+        let kcal = filtered.reduce(0) { $0 + $1.calories }
+        let p = filtered.reduce(0) { $0 + $1.proteinGrams }
+        let c = filtered.reduce(0) { $0 + $1.carbsGrams }
+        let f = filtered.reduce(0) { $0 + $1.fatGrams }
+        let list = filtered.prefix(6).map { "- \($0.mealType) : \($0.name) (\($0.calories) kcal, P \($0.proteinGrams)g)" }.joined(separator: "\n")
+        return "Total (\(filtered.count) repas) : \(kcal) kcal · P \(p)g · G \(c)g · L \(f)g.\n\(list)"
+    }
+
+    private func createLocationReminder(title: String, placeName: String, onExit: Bool) async throws -> String {
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanPlace = placeName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanTitle.isEmpty, !cleanPlace.isEmpty else {
+            return "Précise le rappel et le lieu souhaité."
+        }
+
+        // First look up user's saved favorite places (Maison, Travail, Salle…)
+        if let context = modelContext {
+            let places = (try? context.fetch(FetchDescriptor<SavedPlace>())) ?? []
+            if let saved = places.first(where: { $0.name.localizedCaseInsensitiveContains(cleanPlace) || cleanPlace.localizedCaseInsensitiveContains($0.name) }) {
+                return try await locationReminderService.scheduleLocationReminder(
+                    title: cleanTitle,
+                    placeName: saved.name,
+                    latitude: saved.latitude,
+                    longitude: saved.longitude,
+                    radiusMeters: saved.radiusMeters,
+                    onExit: onExit
+                )
+            }
+        }
+
+        // Otherwise geocode the spoken address directly
+        let geo = try await locationReminderService.geocodeAddress(cleanPlace)
+        return try await locationReminderService.scheduleLocationReminder(
+            title: cleanTitle,
+            placeName: geo.formatted,
+            latitude: geo.latitude,
+            longitude: geo.longitude,
+            radiusMeters: 150,
+            onExit: onExit
+        )
+    }
+
+    private func findSavedSpot(openMaps: Bool) async -> String {
+        guard let context = modelContext else { return "Stockage non initialisé." }
+        let spots = (try? context.fetch(FetchDescriptor<SavedSpot>(sortBy: [SortDescriptor(\.createdAt, order: .reverse)]))) ?? []
+        guard let latest = spots.first else {
+            return "Aucune place de parking enregistrée. Dis « Maya, retiens où j'ai garé ma voiture » la prochaine fois."
+        }
+        let df = Self.frenchDateTimeFormatter()
+        if openMaps {
+            _ = await contactsService.openWalkingDirections(
+                latitude: latest.latitude,
+                longitude: latest.longitude,
+                label: latest.label
+            )
+            return "Ta voiture est enregistrée à \(latest.address) (le \(df.string(from: latest.createdAt))). Itinéraire piéton ouvert dans Plans."
+        }
+        return "Ta voiture est enregistrée à \(latest.address) (le \(df.string(from: latest.createdAt)))."
     }
 
     private static func frenchDateTimeFormatter() -> DateFormatter {

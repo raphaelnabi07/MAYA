@@ -26,6 +26,33 @@ enum AppThemeMode: String, CaseIterable, Identifiable, Codable, Sendable {
     }
 }
 
+enum AssistantPersonalityMode: String, CaseIterable, Identifiable, Codable, Sendable {
+    case fast
+    case coach
+    case study
+    case discreet
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .fast: return "Rapide"
+        case .coach: return "Coach"
+        case .study: return "Étude"
+        case .discreet: return "Discret"
+        }
+    }
+
+    var shortDescription: String {
+        switch self {
+        case .fast: return "1 à 2 phrases directes et efficaces"
+        case .coach: return "Énergique, orienté sport et objectifs"
+        case .study: return "Pédagogue, explications claires étape par étape"
+        case .discreet: return "Ultra-court et volume vocal adouci"
+        }
+    }
+}
+
 enum PhotoSource: String, CaseIterable, Identifiable, Codable, Sendable {
     case iphoneCamera
     case metaGlasses
@@ -102,6 +129,12 @@ final class AppSettings: ObservableObject {
         static let soundCuesEnabled = "maya.soundCuesEnabled"
         static let standbyManuallyDisabled = "maya.standbyManuallyDisabled"
         static let themeMode = "maya.themeMode"
+        static let personalityMode = "maya.personalityMode"
+        static let endOfUtteranceSilence = "maya.endOfUtteranceSilence"
+        static let bargeInEnabled = "maya.bargeInEnabled"
+        static let streamingVoiceEnabled = "maya.streamingVoiceEnabled"
+        static let translationTargetLanguage = "maya.translationTargetLanguage"
+        static let dailyWaterGoal = "maya.dailyWaterGoal"
     }
 
     private let defaults: UserDefaults
@@ -170,6 +203,30 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(themeMode.rawValue, forKey: Keys.themeMode) }
     }
 
+    @Published var personalityMode: AssistantPersonalityMode {
+        didSet { defaults.set(personalityMode.rawValue, forKey: Keys.personalityMode) }
+    }
+
+    @Published var endOfUtteranceSilence: Double {
+        didSet { defaults.set(endOfUtteranceSilence, forKey: Keys.endOfUtteranceSilence) }
+    }
+
+    @Published var bargeInEnabled: Bool {
+        didSet { defaults.set(bargeInEnabled, forKey: Keys.bargeInEnabled) }
+    }
+
+    @Published var streamingVoiceEnabled: Bool {
+        didSet { defaults.set(streamingVoiceEnabled, forKey: Keys.streamingVoiceEnabled) }
+    }
+
+    @Published var translationTargetLanguage: String {
+        didSet { defaults.set(translationTargetLanguage, forKey: Keys.translationTargetLanguage) }
+    }
+
+    @Published var dailyWaterGoal: Int {
+        didSet { defaults.set(dailyWaterGoal, forKey: Keys.dailyWaterGoal) }
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         self.userFirstName = defaults.string(forKey: Keys.userFirstName) ?? ""
@@ -201,6 +258,22 @@ final class AppSettings: ObservableObject {
         }
         self.standbyManuallyDisabled = defaults.bool(forKey: Keys.standbyManuallyDisabled)
         self.themeMode = AppThemeMode(rawValue: defaults.string(forKey: Keys.themeMode) ?? "") ?? .dark
+        self.personalityMode = AssistantPersonalityMode(rawValue: defaults.string(forKey: Keys.personalityMode) ?? "") ?? .fast
+        let storedSilence = defaults.double(forKey: Keys.endOfUtteranceSilence)
+        self.endOfUtteranceSilence = storedSilence >= 0.7 ? min(2.5, storedSilence) : 1.15
+        if defaults.object(forKey: Keys.bargeInEnabled) == nil {
+            self.bargeInEnabled = true
+        } else {
+            self.bargeInEnabled = defaults.bool(forKey: Keys.bargeInEnabled)
+        }
+        if defaults.object(forKey: Keys.streamingVoiceEnabled) == nil {
+            self.streamingVoiceEnabled = true
+        } else {
+            self.streamingVoiceEnabled = defaults.bool(forKey: Keys.streamingVoiceEnabled)
+        }
+        self.translationTargetLanguage = defaults.string(forKey: Keys.translationTargetLanguage) ?? "français"
+        let storedWaterGoal = defaults.integer(forKey: Keys.dailyWaterGoal)
+        self.dailyWaterGoal = storedWaterGoal > 0 ? storedWaterGoal : 8
     }
 
     var greetingPrompt: String {

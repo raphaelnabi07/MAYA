@@ -8,6 +8,7 @@ struct HomeView: View {
     private var conversations: [Conversation]
 
     @ObservedObject var controller: MayaAssistantController
+    @State private var showingMeals = false
     @State private var showingNotes = false
     @State private var showingCommands = false
     @State private var showingSettings = false
@@ -40,6 +41,10 @@ struct HomeView: View {
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
+            .sheet(isPresented: $showingMeals) {
+                MealsAndHealthView(controller: controller)
+                    .preferredColorScheme(controller.settings.themeMode.colorScheme)
+            }
             .sheet(isPresented: $showingNotes) {
                 NotesView()
                     .preferredColorScheme(controller.settings.themeMode.colorScheme)
@@ -62,7 +67,7 @@ struct HomeView: View {
             Color.mayaBackground.ignoresSafeArea()
             RadialGradient(
                 colors: [
-                    Color.mayaAccent.opacity(colorScheme == .dark ? 0.14 : 0.09),
+                    activeAccentColor.opacity(colorScheme == .dark ? 0.14 : 0.09),
                     Color.clear
                 ],
                 center: UnitPoint(x: 0.5, y: 0.30),
@@ -73,15 +78,22 @@ struct HomeView: View {
         }
     }
 
-    // MARK: - Top Bar (Standby Pill Left + Notes / Commandes / Réglages Right)
+    // MARK: - Top Bar (Standby Pill Left + Repas / Notes / Commandes / Réglages Right)
 
     private var topBar: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             standbyPillButton
 
             Spacer()
 
-            HStack(spacing: 9) {
+            HStack(spacing: 7) {
+                topCircleButton(
+                    systemName: "fork.knife",
+                    label: "Repas et suivi santé",
+                    highlighted: true
+                ) {
+                    showingMeals = true
+                }
                 topCircleButton(systemName: "doc.text", label: "Notes et mémoire") {
                     showingNotes = true
                 }
@@ -102,7 +114,7 @@ struct HomeView: View {
         return Button {
             controller.toggleStandby()
         } label: {
-            HStack(spacing: 7) {
+            HStack(spacing: 6) {
                 Circle()
                     .fill(statusDotColor)
                     .frame(width: 7, height: 7)
@@ -115,7 +127,7 @@ struct HomeView: View {
                     .font(.footnote.weight(.medium))
                     .foregroundStyle(.primary)
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 11)
             .padding(.vertical, 8)
             .background(Color.mayaCard, in: Capsule())
             .overlay(Capsule().stroke(Color.mayaCardBorder, lineWidth: 0.8))
@@ -124,14 +136,27 @@ struct HomeView: View {
         .accessibilityLabel(isOn ? "Désactiver la veille" : "Activer la veille")
     }
 
-    private func topCircleButton(systemName: String, label: String, action: @escaping () -> Void) -> some View {
+    private func topCircleButton(
+        systemName: String,
+        label: String,
+        highlighted: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(.primary)
-                .frame(width: 36, height: 36)
-                .background(Color.mayaCard, in: Circle())
-                .overlay(Circle().stroke(Color.mayaCardBorder, lineWidth: 0.8))
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(highlighted ? Color.mayaAccent : Color.primary)
+                .frame(width: 34, height: 34)
+                .background(
+                    highlighted ? Color.mayaAccent.opacity(0.14) : Color.mayaCard,
+                    in: Circle()
+                )
+                .overlay(
+                    Circle().stroke(
+                        highlighted ? Color.mayaAccent.opacity(0.6) : Color.mayaCardBorder,
+                        lineWidth: 0.8
+                    )
+                )
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
@@ -140,24 +165,17 @@ struct HomeView: View {
     // MARK: - Center Precision Voice Ring
 
     private var centerVoiceSection: some View {
-        VStack(spacing: 20) {
+        VStack(spacing: 18) {
             voiceRingButton
 
-            VStack(spacing: 6) {
+            VStack(spacing: 7) {
                 Text(headlineStatus)
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(.primary)
                     .multilineTextAlignment(.center)
                     .lineLimit(1)
 
-                if let speaker = controller.recognizedSpeaker {
-                    Label("Voix : \(speaker.displayBadge)", systemImage: "person.wave.2")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(Color.mayaAccent)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(Color.mayaAccent.opacity(0.12), in: Capsule())
-                }
+                activeContextBadge
 
                 Text(subtitleTranscript)
                     .font(.subheadline)
@@ -169,18 +187,92 @@ struct HomeView: View {
         }
     }
 
+    @ViewBuilder
+    private var activeContextBadge: some View {
+        switch controller.specialMode {
+        case .meetingRecording(let startedAt):
+            Button {
+                controller.stopSpecialModeFromUI()
+            } label: {
+                HStack(spacing: 6) {
+                    Circle().fill(Color.red).frame(width: 6, height: 6)
+                    Text("Réunion · ")
+                    Text(startedAt, style: .timer)
+                        .monospacedDigit()
+                    Text("· Terminer")
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.red)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .background(Color.red.opacity(0.15), in: Capsule())
+                .overlay(Capsule().stroke(Color.red.opacity(0.35), lineWidth: 0.8))
+            }
+            .buttonStyle(.plain)
+
+        case .liveTranslation(let targetLanguage):
+            Button {
+                controller.stopSpecialModeFromUI()
+            } label: {
+                Label("Traducteur → \(targetLanguage) · Quitter", systemImage: "globe")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.blue)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 5)
+                    .background(Color.blue.opacity(0.14), in: Capsule())
+                    .overlay(Capsule().stroke(Color.blue.opacity(0.35), lineWidth: 0.8))
+            }
+            .buttonStyle(.plain)
+
+        case .none:
+            HStack(spacing: 6) {
+                if let speaker = controller.recognizedSpeaker {
+                    Label("Voix : \(speaker.displayBadge)", systemImage: "person.wave.2")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Color.mayaAccent)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Color.mayaAccent.opacity(0.12), in: Capsule())
+                }
+
+                if controller.settings.personalityMode != .fast {
+                    Text("Mode \(controller.settings.personalityMode.displayName)")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(Color.mayaCard, in: Capsule())
+                        .overlay(Capsule().stroke(Color.mayaCardBorder, lineWidth: 0.7))
+                }
+
+                if controller.isOfflineFallbackActive {
+                    Label("Hors-ligne", systemImage: "wifi.slash")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.orange)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(Color.orange.opacity(0.14), in: Capsule())
+                }
+            }
+        }
+    }
+
     private var voiceRingButton: some View {
-        let isActive = controller.phase.isConversationActive
+        let isActive = controller.phase.isConversationActive || controller.specialMode.isActive
         let shouldPulse = isActive || controller.phase == .standby
-        let ringAccent: Color = isActive ? .red : Color.mayaAccent
+        let ringAccent = activeAccentColor
 
         return Button {
-            controller.toggleConversationFromTrigger()
+            if controller.specialMode.isActive {
+                controller.stopSpecialModeFromUI()
+            } else {
+                controller.toggleConversationFromTrigger()
+            }
         } label: {
             ZStack {
                 Circle()
                     .stroke(ringAccent.opacity(shouldPulse ? 0.42 : 0.14), lineWidth: 1)
-                    .frame(width: 148, height: 148)
+                    .frame(width: 146, height: 146)
                     .scaleEffect(shouldPulse ? pulseScale : 1.0)
                     .onAppear {
                         withAnimation(.easeInOut(duration: 2.2).repeatForever(autoreverses: true)) {
@@ -190,12 +282,12 @@ struct HomeView: View {
 
                 Circle()
                     .fill(Color.mayaCard)
-                    .frame(width: 120, height: 120)
+                    .frame(width: 118, height: 118)
                     .overlay(Circle().stroke(Color.mayaCardBorder, lineWidth: 0.8))
 
                 Circle()
                     .fill(ringAccent.opacity(colorScheme == .dark ? 0.16 : 0.11))
-                    .frame(width: 86, height: 86)
+                    .frame(width: 84, height: 84)
                     .overlay(Circle().stroke(ringAccent, lineWidth: 1.5))
 
                 voiceRingIcon(isActive: isActive, accent: ringAccent)
@@ -251,7 +343,7 @@ struct HomeView: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .frame(maxHeight: 270)
+        .frame(maxHeight: 266)
         .background(
             UnevenRoundedRectangle(
                 topLeadingRadius: 26,
@@ -347,6 +439,15 @@ struct HomeView: View {
 
     // MARK: - Computed Labels & Colors
 
+    private var activeAccentColor: Color {
+        switch controller.specialMode {
+        case .meetingRecording: return .red
+        case .liveTranslation: return .blue
+        case .none:
+            return controller.phase.isConversationActive ? .red : Color.mayaAccent
+        }
+    }
+
     private var statusDotColor: Color {
         switch controller.phase {
         case .idle: return .secondary
@@ -359,6 +460,11 @@ struct HomeView: View {
     }
 
     private var headlineStatus: String {
+        switch controller.specialMode {
+        case .meetingRecording: return "Enregistrement réunion"
+        case .liveTranslation: return "Traduction en direct"
+        case .none: break
+        }
         if let toolLabel = controller.activeToolLabel, !toolLabel.isEmpty {
             return toolLabel
         }
@@ -382,7 +488,7 @@ struct HomeView: View {
         case .standby:
             return "Appuyez ou dites « Maya »"
         case .listeningCommand:
-            return "Terminez par « point » ou marquez une pause."
+            return "Terminez par « point » ou marquez une courte pause."
         case .capturingPhoto:
             return "Enregistrement dans la galerie…"
         case .thinking:

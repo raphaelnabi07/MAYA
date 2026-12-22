@@ -196,15 +196,84 @@ enum MayaToolDefinitions {
             ],
             [
                 "name": "trigger_phone_action",
-                "description": "Lance une action iPhone : appeler un numéro ('call'), ouvrir un SMS pré-rempli ('sms'), ou ouvrir un itinéraire Apple Plans ('maps').",
+                "description": "Lance une action iPhone : appeler un numéro ('call'), ouvrir un SMS ('sms'), ouvrir un brouillon WhatsApp ('whatsapp'), ouvrir un brouillon e-mail Apple Mail ('email'), ou ouvrir un itinéraire Apple Plans ('maps').",
                 "parameters": [
                     "type": "OBJECT",
                     "properties": [
-                        "action": ["type": "STRING", "description": "Type d'action : 'call', 'sms' ou 'maps'."],
-                        "target": ["type": "STRING", "description": "Numéro de téléphone (pour call/sms) ou adresse/destination (pour maps)."],
-                        "message_body": ["type": "STRING", "description": "Texte pré-rempli optionnel pour un SMS."]
+                        "action": ["type": "STRING", "description": "Type d'action : 'call', 'sms', 'whatsapp', 'email' ou 'maps'."],
+                        "target": ["type": "STRING", "description": "Numéro de téléphone (call/sms/whatsapp), adresse e-mail (email) ou destination (maps)."],
+                        "subject": ["type": "STRING", "description": "Objet optionnel pour un e-mail."],
+                        "message_body": ["type": "STRING", "description": "Texte pré-rempli optionnel pour SMS, WhatsApp ou e-mail."]
                     ],
                     "required": ["action", "target"]
+                ]
+            ],
+            [
+                "name": "control_media",
+                "description": "Contrôle la musique et les podcasts en cours sur l'iPhone : play, pause, next (suivante), previous (précédente), stop.",
+                "parameters": [
+                    "type": "OBJECT",
+                    "properties": [
+                        "action": ["type": "STRING", "description": "Action : 'play', 'pause', 'next', 'previous' ou 'stop'."]
+                    ],
+                    "required": ["action"]
+                ]
+            ],
+            [
+                "name": "log_habit",
+                "description": "Enregistre une habitude quotidienne : verre d'eau / hydratation, séance de sport, lecture, méditation, etc.",
+                "parameters": [
+                    "type": "OBJECT",
+                    "properties": [
+                        "habit_type": ["type": "STRING", "description": "Type d'habitude : 'eau', 'sport', 'marche', 'lecture', etc."],
+                        "quantity": ["type": "NUMBER", "description": "Quantité (ex. 1 pour un verre d'eau ou une séance)."],
+                        "unit": ["type": "STRING", "description": "Unité (ex. 'verre', 'séance', 'minutes')."],
+                        "note": ["type": "STRING", "description": "Note optionnelle."]
+                    ],
+                    "required": ["habit_type"]
+                ]
+            ],
+            [
+                "name": "get_habits_summary",
+                "description": "Donne le bilan d'hydratation (verres d'eau aujourd'hui) et des habitudes / séances de sport de la semaine.",
+                "parameters": [
+                    "type": "OBJECT",
+                    "properties": [
+                        "days": ["type": "INTEGER", "description": "Nombre de jours à résumer (défaut 7)."]
+                    ]
+                ]
+            ],
+            [
+                "name": "get_meals_summary",
+                "description": "Consulte les repas photographiés enregistrés aujourd'hui (ou sur les derniers jours) avec total calories, protéines, glucides et lipides.",
+                "parameters": [
+                    "type": "OBJECT",
+                    "properties": [
+                        "days": ["type": "INTEGER", "description": "Nombre de jours (1 = aujourd'hui, 7 = semaine)."]
+                    ]
+                ]
+            ],
+            [
+                "name": "create_location_reminder",
+                "description": "Crée un rappel géolocalisé qui sonne en arrivant ou en quittant un lieu (ex. Maison, Travail, Salle, ou une adresse).",
+                "parameters": [
+                    "type": "OBJECT",
+                    "properties": [
+                        "title": ["type": "STRING", "description": "Intitulé du rappel."],
+                        "place_name": ["type": "STRING", "description": "Nom du lieu favori (Maison, Travail…) ou adresse complète."],
+                        "on_exit": ["type": "BOOLEAN", "description": "Si true, déclenche au départ ; si false (défaut), déclenche à l'arrivée."]
+                    ],
+                    "required": ["title", "place_name"]
+                ]
+            ],
+            [
+                "name": "find_saved_spot",
+                "description": "Retrouve la dernière place de parking / voiture enregistrée et ouvre l'itinéraire piéton si demandé.",
+                "parameters": [
+                    "type": "OBJECT",
+                    "properties": [
+                        "open_maps": ["type": "BOOLEAN", "description": "Si true, ouvre l'itinéraire piéton dans Apple Plans."]
+                    ]
                 ]
             ],
             [
@@ -309,6 +378,12 @@ enum MayaToolDefinitions {
         case "recall_memories": return "Lecture de la mémoire…"
         case "forget_memory": return "Mise à jour de la mémoire…"
         case "search_conversation_history": return "Recherche dans l'historique…"
+        case "control_media": return "Contrôle de la musique…"
+        case "log_habit": return "Enregistrement de l'habitude…"
+        case "get_habits_summary": return "Bilan hydratation et habitudes…"
+        case "get_meals_summary": return "Lecture des repas enregistrés…"
+        case "create_location_reminder": return "Création du rappel géolocalisé…"
+        case "find_saved_spot": return "Recherche de la place enregistrée…"
         default: return "Action en cours…"
         }
     }

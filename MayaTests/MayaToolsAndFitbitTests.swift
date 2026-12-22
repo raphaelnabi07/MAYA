@@ -105,7 +105,10 @@ final class MayaToolsAndFitbitTests: XCTestCase {
         let contactsMock = MockContactsProvider()
         let fitbitMock = MockFitbitProvider()
 
-        let schema = Schema([Conversation.self, Message.self, MayaNote.self, MayaMemory.self, VoiceProfile.self])
+        let schema = Schema([
+            Conversation.self, Message.self, MayaNote.self, MayaMemory.self,
+            VoiceProfile.self, MealEntry.self, SavedSpot.self, HabitEntry.self, SavedPlace.self
+        ])
         let container = try ModelContainer(
             for: schema,
             configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)]

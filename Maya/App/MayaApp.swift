@@ -14,7 +14,11 @@ struct MayaApp: App {
                 Message.self,
                 MayaNote.self,
                 MayaMemory.self,
-                VoiceProfile.self
+                VoiceProfile.self,
+                MealEntry.self,
+                SavedSpot.self,
+                HabitEntry.self,
+                SavedPlace.self
             ])
             let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
             self.modelContainer = try ModelContainer(for: schema, configurations: [config])

@@ -158,6 +158,8 @@ final class SpeechSynthesisService: NSObject, SpeechSynthesisProviding {
 
         stop()
 
+        let targetVolume: Float = settings.personalityMode == .discreet ? 0.55 : 1.0
+
         if settings.ttsEngine == .elevenLabs,
            let apiKey = elevenLabsAPIKey?.trimmingCharacters(in: .whitespacesAndNewlines),
            !apiKey.isEmpty,
@@ -171,7 +173,8 @@ final class SpeechSynthesisService: NSObject, SpeechSynthesisProviding {
                 let outcome = await speakWithElevenLabs(
                     text: cleaned,
                     voiceID: settings.elevenLabsVoiceID,
-                    apiKey: apiKey
+                    apiKey: apiKey,
+                    volume: targetVolume
                 )
                 switch outcome {
                 case .played:
@@ -188,7 +191,8 @@ final class SpeechSynthesisService: NSObject, SpeechSynthesisProviding {
         await speakWithAppleVoice(
             text: cleaned,
             voiceIdentifier: settings.appleVoiceIdentifier,
-            rate: settings.speechRate
+            rate: settings.speechRate,
+            volume: targetVolume
         )
     }
 
@@ -205,10 +209,11 @@ final class SpeechSynthesisService: NSObject, SpeechSynthesisProviding {
 
     // MARK: - Private Synthesis Implementations
 
-    private func speakWithAppleVoice(text: String, voiceIdentifier: String, rate: Float) async {
+    private func speakWithAppleVoice(text: String, voiceIdentifier: String, rate: Float, volume: Float) async {
         let utterance = AVSpeechUtterance(string: text)
         utterance.rate = min(max(rate, AVSpeechUtteranceMinimumSpeechRate), AVSpeechUtteranceMaximumSpeechRate)
         utterance.pitchMultiplier = 1.0
+        utterance.volume = volume
 
         if !voiceIdentifier.isEmpty, let chosen = AVSpeechSynthesisVoice(identifier: voiceIdentifier) {
             utterance.voice = chosen
@@ -231,7 +236,7 @@ final class SpeechSynthesisService: NSObject, SpeechSynthesisProviding {
         case failed
     }
 
-    private func speakWithElevenLabs(text: String, voiceID: String, apiKey: String) async -> ElevenLabsOutcome {
+    private func speakWithElevenLabs(text: String, voiceID: String, apiKey: String, volume: Float) async -> ElevenLabsOutcome {
         guard let encodedID = voiceID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
               let url = URL(string: "https://api.elevenlabs.io/v1/text-to-speech/\(encodedID)") else {
             return .failed
@@ -266,6 +271,7 @@ final class SpeechSynthesisService: NSObject, SpeechSynthesisProviding {
 
             let player = try AVAudioPlayer(data: audioData)
             player.delegate = self
+            player.volume = volume
             player.prepareToPlay()
             self.audioPlayer = player
 

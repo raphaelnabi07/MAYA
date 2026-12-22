@@ -43,7 +43,10 @@ final class ConversationEngineTests: XCTestCase {
         soundCues = MockSoundCues()
         terminateCount = 0
 
-        let schema = Schema([Conversation.self, Message.self, MayaNote.self, MayaMemory.self, VoiceProfile.self])
+        let schema = Schema([
+            Conversation.self, Message.self, MayaNote.self, MayaMemory.self,
+            VoiceProfile.self, MealEntry.self, SavedSpot.self, HabitEntry.self, SavedPlace.self
+        ])
         let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
         container = try ModelContainer(for: schema, configurations: [config])
 
@@ -349,6 +352,64 @@ final class ConversationEngineTests: XCTestCase {
     }
 
     @MainActor
+    func testV4MealPhotoCaptureSavesMealEntryAndPersonalitySwitchWorks() async throws {
+        try setUpHarness()
+        defer { tearDownHarness() }
+
+        let mealJPEG = Data([0xFF, 0xD8, 0x42, 0x43])
+        camera.jpegToReturn = mealJPEG
+        ai.nextReply = """
+        {"name":"Saumon riz avocat","meal_type":"Dîner","calories":620,"protein_g":42,"carbs_g":52,"fat_g":24,"ingredients":"saumon, riz, avocat","spoken_summary":"Saumon riz avocat, 620 calories, enregistré dans Repas."}
+        """
+
+        await controller.activateStandby()
+
+        // 1. Switch personality mode
+        speech.emitTranscript("Maya passe en mode coach", isFinal: true)
+        try await waitUntil { self.settings.personalityMode == .coach && self.controller.phase == .standby }
+
+        // 2. Capture and log a photographed meal
+        speech.emitTranscript("Maya analyse ce repas", isFinal: true)
+        try await waitUntil { self.controller.phase == .standby && self.photos.savedPhotos.count == 1 }
+
+        let meals = try container.mainContext.fetch(FetchDescriptor<MealEntry>())
+        XCTAssertEqual(meals.count, 1)
+        XCTAssertEqual(meals.first?.name, "Saumon riz avocat")
+        XCTAssertEqual(meals.first?.calories, 620)
+        XCTAssertEqual(meals.first?.proteinGrams, 42)
+        XCTAssertEqual(meals.first?.imageData, mealJPEG)
+    }
+
+    @MainActor
+    func testV4MeetingRecordingSavesSummaryNoteAndOfflineFallbackAnswersLocally() async throws {
+        try setUpHarness()
+        defer { tearDownHarness() }
+
+        ai.nextReply = """
+        {"title":"Point projet Maya","full_note":"Décision : déployer v4.0 cette semaine.","spoken_summary":"Résumé enregistré dans tes notes."}
+        """
+
+        await controller.activateStandby()
+        speech.emitTranscript("Maya enregistre cette réunion", isFinal: true)
+        try await waitUntil { self.controller.specialMode.isActive && self.controller.phase == .listeningCommand }
+
+        speech.emitTranscript("Nous allons déployer la version quatre cette semaine.", isFinal: true)
+        try await Task.sleep(nanoseconds: 60_000_000)
+
+        speech.emitTranscript("termine la réunion", isFinal: true)
+        try await waitUntil { !self.controller.specialMode.isActive && self.controller.phase == .standby }
+
+        let notes = try container.mainContext.fetch(FetchDescriptor<MayaNote>())
+        XCTAssertTrue(notes.contains(where: { $0.title == "Point projet Maya" }))
+
+        // Test offline fallback when network is unavailable
+        ai.nextError = URLError(.notConnectedToInternet)
+        speech.emitTranscript("Maya quelle heure est-il", isFinal: true)
+        try await waitUntil { self.controller.isOfflineFallbackActive && self.controller.phase == .listeningCommand }
+        XCTAssertTrue(tts.spokenTexts.last?.contains("hors-ligne") == true)
+    }
+
+    @MainActor
     func testHardwareTempleTapStartsAndCutsConversationImmediately() async throws {
         try setUpHarness()
         defer { tearDownHarness() }
@@ -523,6 +584,7 @@ private final class MockSpeechSynthesis: SpeechSynthesisProviding {
 
 private final class MockAIService: AIServiceProviding, @unchecked Sendable {
     var nextReply = "Réponse par défaut."
+    var nextError: Error?
     var receivedHistories: [[AIChatTurn]] = []
     var receivedConfigs: [AIRequestConfig] = []
 
@@ -534,6 +596,9 @@ private final class MockAIService: AIServiceProviding, @unchecked Sendable {
     ) async throws -> AIReplyResult {
         receivedHistories.append(history)
         receivedConfigs.append(config)
+        if let nextError {
+            throw nextError
+        }
         return AIReplyResult(text: nextReply, usedModel: config.model, usedFallback: false)
     }
 }

@@ -21,6 +21,7 @@ struct AIRequestConfig: Sendable {
     let webSearchEnabled: Bool
     let toolsEnabled: Bool
     let memoryContext: String
+    let personalityMode: AssistantPersonalityMode
 
     init(
         model: String = "gemini-3.5-flash-lite",
@@ -30,7 +31,8 @@ struct AIRequestConfig: Sendable {
         userFirstName: String = "",
         webSearchEnabled: Bool = true,
         toolsEnabled: Bool = true,
-        memoryContext: String = ""
+        memoryContext: String = "",
+        personalityMode: AssistantPersonalityMode = .fast
     ) {
         self.model = model
         self.fallbackEnabled = fallbackEnabled
@@ -40,6 +42,7 @@ struct AIRequestConfig: Sendable {
         self.webSearchEnabled = webSearchEnabled
         self.toolsEnabled = toolsEnabled
         self.memoryContext = memoryContext
+        self.personalityMode = personalityMode
     }
 }
 
@@ -94,11 +97,85 @@ protocol AIServiceProviding: Sendable {
         toolExecutor: (@Sendable (AIToolCall) async -> String)?,
         onToolActivity: (@Sendable (String) -> Void)?
     ) async throws -> AIReplyResult
+
+    func streamDirectReply(
+        history: [AIChatTurn],
+        config: AIRequestConfig,
+        onSentence: @escaping @Sendable (String) async -> Void
+    ) async throws -> AIReplyResult
+
+    func analyzeMealPhoto(
+        imageJPEGData: Data,
+        prompt: String,
+        config: AIRequestConfig
+    ) async throws -> ParsedMealNutrition
+
+    func translateLiveSpeech(
+        text: String,
+        targetLanguage: String,
+        config: AIRequestConfig
+    ) async throws -> String
+
+    func summarizeMeetingTranscript(
+        transcript: String,
+        config: AIRequestConfig
+    ) async throws -> (title: String, fullNote: String, spokenBrief: String)
 }
 
 extension AIServiceProviding {
     func generateReply(history: [AIChatTurn], config: AIRequestConfig) async throws -> AIReplyResult {
         try await generateReply(history: history, config: config, toolExecutor: nil, onToolActivity: nil)
+    }
+
+    func streamDirectReply(
+        history: [AIChatTurn],
+        config: AIRequestConfig,
+        onSentence: @escaping @Sendable (String) async -> Void
+    ) async throws -> AIReplyResult {
+        let reply = try await generateReply(history: history, config: config, toolExecutor: nil, onToolActivity: nil)
+        await onSentence(reply.text)
+        return reply
+    }
+
+    func analyzeMealPhoto(
+        imageJPEGData: Data,
+        prompt: String,
+        config: AIRequestConfig
+    ) async throws -> ParsedMealNutrition {
+        let reply = try await generateReply(
+            history: [AIChatTurn(role: .user, text: prompt, imageJPEGData: imageJPEGData)],
+            config: config,
+            toolExecutor: nil,
+            onToolActivity: nil
+        )
+        return MealNutritionParser.parse(from: reply.text)
+    }
+
+    func translateLiveSpeech(
+        text: String,
+        targetLanguage: String,
+        config: AIRequestConfig
+    ) async throws -> String {
+        let reply = try await generateReply(
+            history: [AIChatTurn(role: .user, text: "Traduis en \(targetLanguage) : \(text)")],
+            config: config,
+            toolExecutor: nil,
+            onToolActivity: nil
+        )
+        return reply.text
+    }
+
+    func summarizeMeetingTranscript(
+        transcript: String,
+        config: AIRequestConfig
+    ) async throws -> (title: String, fullNote: String, spokenBrief: String) {
+        let reply = try await generateReply(
+            history: [AIChatTurn(role: .user, text: transcript)],
+            config: config,
+            toolExecutor: nil,
+            onToolActivity: nil
+        )
+        return AIService.parseMeetingSummary(from: reply.text)
     }
 }
 
@@ -125,7 +202,8 @@ final class AIService: AIServiceProviding, @unchecked Sendable {
 
         let systemPrompt = Self.buildSystemPrompt(
             userFirstName: config.userFirstName,
-            memoryContext: config.memoryContext
+            memoryContext: config.memoryContext,
+            personalityMode: config.personalityMode
         )
         let primary = config.model.trimmingCharacters(in: .whitespacesAndNewlines)
         let effectivePrimary = primary.isEmpty ? "gemini-3.5-flash-lite" : primary
@@ -165,6 +243,7 @@ final class AIService: AIServiceProviding, @unchecked Sendable {
     static func buildSystemPrompt(
         userFirstName: String,
         memoryContext: String = "",
+        personalityMode: AssistantPersonalityMode = .fast,
         now: Date = Date()
     ) -> String {
         let trimmedName = userFirstName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -183,18 +262,212 @@ final class AIService: AIServiceProviding, @unchecked Sendable {
             ? ""
             : "\n\nMÉMOIRE ET CONTEXTE DES SESSIONS PRÉCÉDENTES :\n\(trimmedMemory)"
 
+        let styleRule: String
+        switch personalityMode {
+        case .fast:
+            styleRule = "RÈGLE DE CONCISION STRICTE : réponds toujours de manière très courte, directe et orale — 1 à 2 phrases maximum (environ 25 à 40 mots), droit au but, sans formule de politesse d'introduction ni remplissage inutile. Ne développe plus longuement que si l'utilisateur demande explicitement des détails."
+        case .coach:
+            styleRule = "MODE COACH ACTIF : adopte un ton dynamique, motivant et orienté action/objectifs (sport, discipline, nutrition, productivité) en restant concis à l'oral (2 à 3 phrases max)."
+        case .study:
+            styleRule = "MODE ÉTUDE ACTIF : sois pédagogue et structurée, explique clairement étape par étape avec des exemples simples, tout en restant fluide à l'oral (3 à 5 phrases max)."
+        case .discreet:
+            styleRule = "MODE DISCRET ACTIF : réponds en une seule phrase ultra courte (15 mots max), factuelle, posée et discrète."
+        }
+
         return """
         Tu es Maya (Meta Assistante Yeux & Audio), une assistante vocale personnelle en français sur iPhone, AirPods ou lunettes Ray-Ban Meta. \
         \(nameContext)\
         Date et heure actuelles : \(dateContext). \
-        Outils natifs : recherche Google en temps réel (`web_search`), GPS (`get_current_location`), calendrier, rappels, notes, mémoire longue durée (`save_memory`, `recall_memories`, `forget_memory`), recherche dans tout l'historique (`search_conversation_history`), minuteurs/réveils, raccourcis iOS, Fitbit, contacts, appels/SMS/Plans, batterie. \
-        MÉMOIRE ACTIVE : dès qu'on te demande de retenir quelque chose ou qu'une personne partage un fait personnel durable (préférence, habitude, projet, allergie, proche), appelle `save_memory` (en renseignant `speaker_name` si la voix est identifiée). Si on te demande d'oublier une info, appelle `forget_memory`. Si on fait référence à une discussion antérieure absente du résumé, appelle `search_conversation_history`. \
-        RECONNAISSANCE VOCALE : si un interlocuteur vocal est identifié dans le contexte ci-dessous, tu sais qui te parle actuellement et tu peux t'adresser à cette personne par son prénom (ou répondre directement si elle demande qui parle). \
-        Appelle `web_search` pour toute info récente, `get_current_location` avant une recherche locale, et `get_fitbit_health` pour la santé. \
-        RÈGLE DE CONCISION STRICTE : réponds toujours de manière très courte, directe et orale — 1 à 2 phrases maximum (environ 25 à 40 mots), droit au but, sans formule de politesse d'introduction ni remplissage inutile. Ne développe plus longuement que si l'utilisateur demande explicitement des détails ou une explication complète. \
+        Outils natifs : recherche Google en temps réel (`web_search`), GPS (`get_current_location`), calendrier, rappels, rappels géolocalisés (`create_location_reminder`), notes, mémoire longue durée (`save_memory`, `recall_memories`, `forget_memory`), historique (`search_conversation_history`), repas & nutrition (`get_meals_summary`), habitudes & hydratation (`log_habit`, `get_habits_summary`), voiture garée (`find_saved_spot`), minuteurs/réveils, musique (`control_media`), raccourcis iOS, Fitbit, contacts, appels/SMS/WhatsApp/Mail/Plans (`trigger_phone_action`), batterie. \
+        MÉMOIRE ACTIVE : dès qu'on te demande de retenir quelque chose ou qu'une personne partage un fait personnel durable, appelle `save_memory` (avec `speaker_name` si la voix est identifiée). Si on te demande d'oublier une info, appelle `forget_memory`. Si on fait référence à une discussion passée, appelle `search_conversation_history`. \
+        RECONNAISSANCE VOCALE : si un interlocuteur vocal est identifié dans le contexte ci-dessous, tu sais qui te parle actuellement et tu peux l'appeler naturellement par son prénom. \
+        Appelle `web_search` pour toute info récente, `get_current_location` avant une recherche locale, `get_fitbit_health` pour la santé, et `log_habit` quand l'utilisateur dit qu'il a bu de l'eau ou fait du sport. \
+        \(styleRule) \
         Aucun Markdown, aucun astérisque, aucune liste à puces. \
         Si une image est fournie, va droit à l'essentiel pour répondre à la question.\(memoryBlock)
         """
+    }
+
+    // MARK: - Streaming Sentence-by-Sentence Reply (Low Latency)
+
+    func streamDirectReply(
+        history: [AIChatTurn],
+        config: AIRequestConfig,
+        onSentence: @escaping @Sendable (String) async -> Void
+    ) async throws -> AIReplyResult {
+        let trimmedKey = config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedKey.isEmpty else {
+            throw AIServiceError.missingAPIKey
+        }
+
+        let primary = config.model.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveModel = primary.isEmpty ? "gemini-3.5-flash-lite" : primary
+        let systemPrompt = Self.buildSystemPrompt(
+            userFirstName: config.userFirstName,
+            memoryContext: config.memoryContext,
+            personalityMode: config.personalityMode
+        )
+
+        let urlRequest = try await makeVertexURLRequest(
+            model: effectiveModel,
+            apiKey: trimmedKey,
+            systemPrompt: systemPrompt,
+            contents: Self.buildInitialContents(from: history),
+            tools: nil,
+            streaming: true,
+            maxOutputTokens: config.personalityMode == .study ? 650 : 450
+        )
+
+        let (bytes, response) = try await session.bytes(for: urlRequest)
+        let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if statusCode == 429 {
+            throw AIServiceError.quotaExceeded(model: effectiveModel)
+        }
+        guard (200..<300).contains(statusCode) else {
+            throw AIServiceError.httpError(statusCode: statusCode, message: "Erreur streaming HTTP \(statusCode)")
+        }
+
+        var splitter = StreamSentenceSplitter()
+        var fullText = ""
+
+        for try await line in bytes.lines {
+            guard line.hasPrefix("data:") else { continue }
+            let jsonPayload = String(line.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !jsonPayload.isEmpty, jsonPayload != "[DONE]",
+                  let data = jsonPayload.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                continue
+            }
+
+            let parsed = Self.parseCandidate(from: obj)
+            if !parsed.text.isEmpty {
+                fullText.append(parsed.text)
+                let readySentences = splitter.append(parsed.text)
+                for sentence in readySentences {
+                    await onSentence(sentence)
+                }
+            }
+        }
+
+        if let tail = splitter.finish() {
+            await onSentence(tail)
+        }
+
+        let cleanFull = fullText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanFull.isEmpty else {
+            throw AIServiceError.emptyResponse
+        }
+
+        let inChars = history.reduce(0) { $0 + $1.text.count }
+        UsageTracker.shared.recordRequest(
+            model: effectiveModel,
+            inputChars: inChars + systemPrompt.count,
+            outputChars: cleanFull.count,
+            hadImage: history.contains { $0.imageJPEGData != nil }
+        )
+
+        return AIReplyResult(text: cleanFull, usedModel: effectiveModel, usedFallback: false, executedTools: [])
+    }
+
+    // MARK: - Specialized v4.0 Workflows (Meal Nutrition, Live Translation, Meeting Summary)
+
+    func analyzeMealPhoto(
+        imageJPEGData: Data,
+        prompt: String,
+        config: AIRequestConfig
+    ) async throws -> ParsedMealNutrition {
+        let trimmedKey = config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedKey.isEmpty else { throw AIServiceError.missingAPIKey }
+
+        let model = config.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "gemini-3.5-flash-lite"
+            : config.model
+        let mealSystem = """
+        Tu es un expert nutritionniste. Analyse la photo de ce repas et réponds UNIQUEMENT avec un objet JSON valide (sans markdown) contenant exactement ces clés :
+        {"name":"Nom court du plat en français","meal_type":"Petit-déjeuner|Déjeuner|Dîner|Collation","calories":500,"protein_g":35,"carbs_g":50,"fat_g":15,"ingredients":"Ingrédients principaux séparés par des virgules","spoken_summary":"Une phrase orale courte en français annonçant le plat, les calories et les protéines, et confirmant qu'il est enregistré dans la catégorie Repas."}
+        """
+        let contents = Self.buildInitialContents(from: [
+            AIChatTurn(role: .user, text: prompt.isEmpty ? "Analyse ce repas et estime ses calories et macros." : prompt, imageJPEGData: imageJPEGData)
+        ])
+        let raw = try await sendVertexRequest(
+            model: model,
+            apiKey: trimmedKey,
+            systemPrompt: mealSystem,
+            contents: contents,
+            tools: nil,
+            maxOutputTokens: 500
+        )
+        let parsed = Self.parseCandidate(from: raw)
+        return MealNutritionParser.parse(from: parsed.text)
+    }
+
+    func translateLiveSpeech(
+        text: String,
+        targetLanguage: String,
+        config: AIRequestConfig
+    ) async throws -> String {
+        let trimmedKey = config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedKey.isEmpty else { throw AIServiceError.missingAPIKey }
+
+        let model = config.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "gemini-3.5-flash-lite"
+            : config.model
+        let sys = "Tu es un interprète simultané. Traduis fidèlement et naturellement le texte de l'utilisateur en \(targetLanguage). Renvoie UNIQUEMENT la traduction orale, sans commentaire ni guillemets."
+        let contents = Self.buildInitialContents(from: [AIChatTurn(role: .user, text: text)])
+        let raw = try await sendVertexRequest(
+            model: model,
+            apiKey: trimmedKey,
+            systemPrompt: sys,
+            contents: contents,
+            tools: nil,
+            maxOutputTokens: 250
+        )
+        let parsed = Self.parseCandidate(from: raw)
+        guard !parsed.text.isEmpty else { throw AIServiceError.emptyResponse }
+        return parsed.text
+    }
+
+    func summarizeMeetingTranscript(
+        transcript: String,
+        config: AIRequestConfig
+    ) async throws -> (title: String, fullNote: String, spokenBrief: String) {
+        let trimmedKey = config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedKey.isEmpty else { throw AIServiceError.missingAPIKey }
+
+        let model = config.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "gemini-3.5-flash-lite"
+            : config.model
+        let sys = """
+        Résume cette transcription de réunion ou de cours en français. Réponds UNIQUEMENT en JSON valide (sans markdown) :
+        {"title":"Titre court (5 mots max)","full_note":"Résumé structuré clair avec points clés et actions à faire","spoken_summary":"Résumé oral très court en 2 phrases maximum confirmant que la note est enregistrée."}
+        """
+        let contents = Self.buildInitialContents(from: [AIChatTurn(role: .user, text: transcript)])
+        let raw = try await sendVertexRequest(
+            model: model,
+            apiKey: trimmedKey,
+            systemPrompt: sys,
+            contents: contents,
+            tools: nil,
+            maxOutputTokens: 900
+        )
+        let parsed = Self.parseCandidate(from: raw)
+        return Self.parseMeetingSummary(from: parsed.text)
+    }
+
+    static func parseMeetingSummary(from rawText: String) -> (title: String, fullNote: String, spokenBrief: String) {
+        let clean = rawText
+            .replacingOccurrences(of: "```json", with: "")
+            .replacingOccurrences(of: "```", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if let data = clean.data(using: .utf8),
+           let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            let title = (dict["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "Résumé de réunion"
+            let note = (dict["full_note"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? clean
+            let spoken = (dict["spoken_summary"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "Résumé de la réunion enregistré dans tes notes."
+            return (title.isEmpty ? "Résumé de réunion" : title, note, spoken)
+        }
+        return ("Résumé de réunion", clean, "Le résumé de la réunion a été enregistré dans tes notes.")
     }
 
     // MARK: - Multi-Step Agent Tool Calling Loop
@@ -320,53 +593,18 @@ final class AIService: AIServiceProviding, @unchecked Sendable {
         apiKey: String,
         systemPrompt: String,
         contents: [[String: Any]],
-        tools: [[String: Any]]?
+        tools: [[String: Any]]?,
+        maxOutputTokens: Int = 450
     ) async throws -> [String: Any] {
-        let encodedModel = model.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? model
-
-        let url: URL
-        let authHeaderName: String
-        let authHeaderValue: String
-
-        if let serviceAccount = GoogleServiceAccountCredentials.parse(from: apiKey) {
-            let encodedProject = serviceAccount.projectID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? serviceAccount.projectID
-            guard let saURL = URL(string: "https://aiplatform.googleapis.com/v1/projects/\(encodedProject)/locations/global/publishers/google/models/\(encodedModel):generateContent") else {
-                throw AIServiceError.invalidURL
-            }
-            let bearerToken = try await serviceAccountAuth.accessToken(for: serviceAccount)
-            url = saURL
-            authHeaderName = "Authorization"
-            authHeaderValue = "Bearer \(bearerToken)"
-        } else {
-            guard let keyURL = URL(string: "https://aiplatform.googleapis.com/v1/publishers/google/models/\(encodedModel):generateContent") else {
-                throw AIServiceError.invalidURL
-            }
-            url = keyURL
-            authHeaderName = "x-goog-api-key"
-            authHeaderValue = apiKey
-        }
-
-        var payload: [String: Any] = [
-            "systemInstruction": [
-                "parts": [["text": systemPrompt]]
-            ],
-            "contents": contents,
-            "generationConfig": [
-                "temperature": 0.55,
-                "maxOutputTokens": 450
-            ]
-        ]
-
-        if let tools, !tools.isEmpty {
-            payload["tools"] = tools
-        }
-
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.timeoutInterval = 30
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(authHeaderValue, forHTTPHeaderField: authHeaderName)
-        request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+        let request = try await makeVertexURLRequest(
+            model: model,
+            apiKey: apiKey,
+            systemPrompt: systemPrompt,
+            contents: contents,
+            tools: tools,
+            streaming: false,
+            maxOutputTokens: maxOutputTokens
+        )
 
         let (data, response) = try await session.data(for: request)
         let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -383,7 +621,72 @@ final class AIService: AIServiceProviding, @unchecked Sendable {
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw AIServiceError.emptyResponse
         }
+
+        UsageTracker.shared.recordRequest(
+            model: model,
+            inputChars: request.httpBody?.count ?? 400,
+            outputChars: data.count,
+            hadImage: false
+        )
         return json
+    }
+
+    private func makeVertexURLRequest(
+        model: String,
+        apiKey: String,
+        systemPrompt: String,
+        contents: [[String: Any]],
+        tools: [[String: Any]]?,
+        streaming: Bool,
+        maxOutputTokens: Int
+    ) async throws -> URLRequest {
+        let encodedModel = model.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? model
+        let endpointAction = streaming ? ":streamGenerateContent?alt=sse" : ":generateContent"
+
+        let url: URL
+        let authHeaderName: String
+        let authHeaderValue: String
+
+        if let serviceAccount = GoogleServiceAccountCredentials.parse(from: apiKey) {
+            let encodedProject = serviceAccount.projectID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? serviceAccount.projectID
+            guard let saURL = URL(string: "https://aiplatform.googleapis.com/v1/projects/\(encodedProject)/locations/global/publishers/google/models/\(encodedModel)\(endpointAction)") else {
+                throw AIServiceError.invalidURL
+            }
+            let bearerToken = try await serviceAccountAuth.accessToken(for: serviceAccount)
+            url = saURL
+            authHeaderName = "Authorization"
+            authHeaderValue = "Bearer \(bearerToken)"
+        } else {
+            guard let keyURL = URL(string: "https://aiplatform.googleapis.com/v1/publishers/google/models/\(encodedModel)\(endpointAction)") else {
+                throw AIServiceError.invalidURL
+            }
+            url = keyURL
+            authHeaderName = "x-goog-api-key"
+            authHeaderValue = apiKey
+        }
+
+        var payload: [String: Any] = [
+            "systemInstruction": [
+                "parts": [["text": systemPrompt]]
+            ],
+            "contents": contents,
+            "generationConfig": [
+                "temperature": 0.55,
+                "maxOutputTokens": maxOutputTokens
+            ]
+        ]
+
+        if let tools, !tools.isEmpty {
+            payload["tools"] = tools
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 30
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(authHeaderValue, forHTTPHeaderField: authHeaderName)
+        request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+        return request
     }
 
     // MARK: - Payload & Response Parsing

@@ -166,3 +166,144 @@ final class VoiceProfile {
         )
     }
 }
+
+@Model
+final class MealEntry {
+    var id: UUID
+    var name: String
+    var mealType: String = "Repas"
+    var calories: Int = 0
+    var proteinGrams: Int = 0
+    var carbsGrams: Int = 0
+    var fatGrams: Int = 0
+    var ingredientsSummary: String = ""
+    @Attribute(.externalStorage)
+    var imageData: Data?
+    var createdAt: Date
+
+    init(
+        id: UUID = UUID(),
+        name: String,
+        mealType: String = "Repas",
+        calories: Int = 0,
+        proteinGrams: Int = 0,
+        carbsGrams: Int = 0,
+        fatGrams: Int = 0,
+        ingredientsSummary: String = "",
+        imageData: Data? = nil,
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.name = name
+        self.mealType = mealType
+        self.calories = calories
+        self.proteinGrams = proteinGrams
+        self.carbsGrams = carbsGrams
+        self.fatGrams = fatGrams
+        self.ingredientsSummary = ingredientsSummary
+        self.imageData = imageData
+        self.createdAt = createdAt
+    }
+
+    /// Ready-to-paste summary formatted cleanly for manual entry into Google Health / Fitbit.
+    var googleHealthCopyText: String {
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "fr_FR")
+        df.dateFormat = "d MMM HH:mm"
+        let stamp = df.string(from: createdAt)
+        var parts = ["\(mealType) (\(stamp)) — \(name) : \(calories) kcal"]
+        parts.append("Protéines : \(proteinGrams) g | Glucides : \(carbsGrams) g | Lipides : \(fatGrams) g")
+        if !ingredientsSummary.isEmpty {
+            parts.append("Ingrédients : \(ingredientsSummary)")
+        }
+        return parts.joined(separator: "\n")
+    }
+}
+
+@Model
+final class SavedSpot {
+    var id: UUID
+    var label: String
+    var address: String
+    var latitude: Double
+    var longitude: Double
+    var notes: String = ""
+    @Attribute(.externalStorage)
+    var imageData: Data?
+    var createdAt: Date
+
+    init(
+        id: UUID = UUID(),
+        label: String = "Voiture",
+        address: String,
+        latitude: Double,
+        longitude: Double,
+        notes: String = "",
+        imageData: Data? = nil,
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.label = label
+        self.address = address
+        self.latitude = latitude
+        self.longitude = longitude
+        self.notes = notes
+        self.imageData = imageData
+        self.createdAt = createdAt
+    }
+}
+
+@Model
+final class HabitEntry {
+    var id: UUID
+    var habitType: String
+    var quantity: Double
+    var unit: String
+    var note: String = ""
+    var createdAt: Date
+
+    init(
+        id: UUID = UUID(),
+        habitType: String,
+        quantity: Double = 1,
+        unit: String = "",
+        note: String = "",
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.habitType = habitType
+        self.quantity = quantity
+        self.unit = unit
+        self.note = note
+        self.createdAt = createdAt
+    }
+}
+
+@Model
+final class SavedPlace {
+    var id: UUID
+    var name: String
+    var address: String
+    var latitude: Double
+    var longitude: Double
+    var radiusMeters: Double = 150
+    var createdAt: Date
+
+    init(
+        id: UUID = UUID(),
+        name: String,
+        address: String,
+        latitude: Double,
+        longitude: Double,
+        radiusMeters: Double = 150,
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.name = name
+        self.address = address
+        self.latitude = latitude
+        self.longitude = longitude
+        self.radiusMeters = radiusMeters
+        self.createdAt = createdAt
+    }
+}

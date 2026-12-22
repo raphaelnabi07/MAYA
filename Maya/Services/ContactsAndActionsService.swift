@@ -1,5 +1,6 @@
 import Contacts
 import Foundation
+import MediaPlayer
 import UIKit
 
 struct ContactMatchDTO: Sendable, Equatable {
@@ -32,7 +33,18 @@ protocol ContactsAndActionsProviding: AnyObject {
     func openPhoneCall(phoneNumber: String) async -> Bool
     func openSMS(phoneNumber: String, messageBody: String?) async -> Bool
     func openMapsDirections(destination: String) async -> Bool
+    func openWalkingDirections(latitude: Double, longitude: Double, label: String) async -> Bool
+    func openEmailDraft(recipient: String, subject: String, body: String) async -> Bool
+    func openWhatsAppDraft(phoneNumber: String, messageBody: String?) async -> Bool
+    func controlMedia(action: String) -> String
     func getDeviceStatus(audioRoute: String) -> DeviceStatusSnapshot
+}
+
+extension ContactsAndActionsProviding {
+    func openWalkingDirections(latitude: Double, longitude: Double, label: String) async -> Bool { false }
+    func openEmailDraft(recipient: String, subject: String, body: String) async -> Bool { false }
+    func openWhatsAppDraft(phoneNumber: String, messageBody: String?) async -> Bool { false }
+    func controlMedia(action: String) -> String { "Contrôle média indisponible." }
 }
 
 @MainActor
@@ -100,6 +112,76 @@ final class ContactsAndActionsService: ContactsAndActionsProviding {
         components?.queryItems = [URLQueryItem(name: "daddr", value: trimmed)]
         guard let url = components?.url else { return false }
         return await UIApplication.shared.open(url)
+    }
+
+    func openWalkingDirections(latitude: Double, longitude: Double, label: String) async -> Bool {
+        var components = URLComponents(string: "maps://")
+        components?.queryItems = [
+            URLQueryItem(name: "daddr", value: "\(latitude),\(longitude)"),
+            URLQueryItem(name: "dirflg", value: "w"),
+            URLQueryItem(name: "q", value: label)
+        ]
+        guard let url = components?.url else { return false }
+        return await UIApplication.shared.open(url)
+    }
+
+    func openEmailDraft(recipient: String, subject: String, body: String) async -> Bool {
+        let trimmedRecipient = recipient.trimmingCharacters(in: .whitespacesAndNewlines)
+        var components = URLComponents()
+        components.scheme = "mailto"
+        components.path = trimmedRecipient
+        var queryItems: [URLQueryItem] = []
+        if !subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            queryItems.append(URLQueryItem(name: "subject", value: subject))
+        }
+        if !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            queryItems.append(URLQueryItem(name: "body", value: body))
+        }
+        if !queryItems.isEmpty {
+            components.queryItems = queryItems
+        }
+        guard let url = components.url else { return false }
+        return await UIApplication.shared.open(url)
+    }
+
+    func openWhatsAppDraft(phoneNumber: String, messageBody: String?) async -> Bool {
+        var digits = phoneNumber.filter { $0.isNumber }
+        if digits.hasPrefix("0") && digits.count == 10 {
+            // Convert French local 06/07 format to international 336/337 for WhatsApp deep link
+            digits = "33" + String(digits.dropFirst())
+        }
+        var components = URLComponents(string: "whatsapp://send")
+        var items: [URLQueryItem] = []
+        if !digits.isEmpty {
+            items.append(URLQueryItem(name: "phone", value: digits))
+        }
+        if let body = messageBody?.trimmingCharacters(in: .whitespacesAndNewlines), !body.isEmpty {
+            items.append(URLQueryItem(name: "text", value: body))
+        }
+        components?.queryItems = items.isEmpty ? nil : items
+        guard let url = components?.url else { return false }
+        return await UIApplication.shared.open(url)
+    }
+
+    func controlMedia(action: String) -> String {
+        let player = MPMusicPlayerController.systemMusicPlayer
+        let normalized = action.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch normalized {
+        case "play", "resume", "lecture", "reprendre":
+            player.play()
+            return "Lecture reprise."
+        case "pause", "stop", "arret", "arrêter":
+            player.pause()
+            return "Musique mise en pause."
+        case "next", "suivant", "suivante":
+            player.skipToNextItem()
+            return "Piste suivante."
+        case "previous", "precedent", "précédente", "retour":
+            player.skipToPreviousItem()
+            return "Piste précédente."
+        default:
+            return "Action média non reconnue : \(action)."
+        }
     }
 
     func getDeviceStatus(audioRoute: String) -> DeviceStatusSnapshot {

@@ -8,6 +8,15 @@ enum PhotoCommand: Equatable, Sendable {
 enum UserIntent: Equatable, Sendable {
     case shutdownApp
     case closeConversation
+    case stopSpecialMode
+    case startLiveTranslation(targetLanguage: String)
+    case startMeetingRecording(title: String)
+    case switchPersonalityMode(mode: AssistantPersonalityMode)
+    case morningBriefing
+    case saveCarSpot(prompt: String)
+    case findCarSpot
+    case mealPhotoCapture(prompt: String)
+    case ocrPhotoRead(prompt: String)
     case takeAndSavePhoto(prompt: String)
     case photoQuestion(command: PhotoCommand, prompt: String)
     case textQuestion(prompt: String)
@@ -181,15 +190,51 @@ enum IntentClassifier {
             return .shutdownApp
         }
 
+        if isStopSpecialModePhrase(trimmed) {
+            return .stopSpecialMode
+        }
+
         if isStopPhrase(trimmed) {
             return .closeConversation
+        }
+
+        let normalized = normalizeForMatching(trimmed)
+
+        if let mode = detectPersonalitySwitch(normalized) {
+            return .switchPersonalityMode(mode: mode)
+        }
+
+        if let targetLang = detectLiveTranslationStart(normalized) {
+            return .startLiveTranslation(targetLanguage: targetLang)
+        }
+
+        if isMeetingRecordingStart(normalized) {
+            return .startMeetingRecording(title: trimmed)
+        }
+
+        if isMorningBriefing(normalized) {
+            return .morningBriefing
+        }
+
+        if isSaveCarSpot(normalized) {
+            return .saveCarSpot(prompt: trimmed)
+        }
+
+        if isFindCarSpot(normalized) {
+            return .findCarSpot
+        }
+
+        if isMealPhotoCommand(normalized) {
+            return .mealPhotoCapture(prompt: trimmed)
+        }
+
+        if isOCRReadCommand(normalized) {
+            return .ocrPhotoRead(prompt: trimmed)
         }
 
         if isPureTakePhotoPhrase(trimmed) {
             return .takeAndSavePhoto(prompt: trimmed)
         }
-
-        let normalized = normalizeForMatching(trimmed)
 
         for trigger in galleryTriggers {
             if normalized.contains(trigger) {
@@ -283,6 +328,139 @@ enum IntentClassifier {
         }
 
         return pureTakePhotoPhrases.contains(normalized)
+    }
+
+    // MARK: - v4.0 Specialized Mode & Command Classifiers
+
+    static func isStopSpecialModePhrase(_ text: String) -> Bool {
+        let norm = normalizeForMatching(text)
+        let triggers = [
+            "quitte le mode traducteur",
+            "arrete la traduction",
+            "arrete le traducteur",
+            "stop traduction",
+            "termine la reunion",
+            "arrete la reunion",
+            "resume la reunion",
+            "termine le cours",
+            "resume le cours",
+            "arrete l enregistrement",
+            "termine l enregistrement"
+        ]
+        return triggers.contains { norm.contains($0) }
+    }
+
+    private static func detectPersonalitySwitch(_ normalized: String) -> AssistantPersonalityMode? {
+        guard normalized.contains("mode") else { return nil }
+        if normalized.contains("mode coach") { return .coach }
+        if normalized.contains("mode etude") || normalized.contains("mode revision") { return .study }
+        if normalized.contains("mode discret") || normalized.contains("mode chuchote") { return .discreet }
+        if normalized.contains("mode rapide") || normalized.contains("mode normal") { return .fast }
+        return nil
+    }
+
+    private static func detectLiveTranslationStart(_ normalized: String) -> String? {
+        let triggers = [
+            "traduis ce que j entends",
+            "traduire ce que j entends",
+            "mode traducteur",
+            "mode traduction",
+            "traduction en direct",
+            "traducteur en direct"
+        ]
+        guard triggers.contains(where: { normalized.contains($0) }) else { return nil }
+        if normalized.contains("en anglais") { return "anglais" }
+        if normalized.contains("en espagnol") { return "espagnol" }
+        if normalized.contains("en italien") { return "italien" }
+        if normalized.contains("en allemand") { return "allemand" }
+        if normalized.contains("en japonais") { return "japonais" }
+        if normalized.contains("en arabe") { return "arabe" }
+        return "français"
+    }
+
+    private static func isMeetingRecordingStart(_ normalized: String) -> Bool {
+        let triggers = [
+            "enregistre cette reunion",
+            "enregistre la reunion",
+            "enregistre ce cours",
+            "enregistre le cours",
+            "mode reunion",
+            "prends des notes de la reunion",
+            "demarre l enregistrement"
+        ]
+        return triggers.contains { normalized.contains($0) }
+    }
+
+    private static func isMorningBriefing(_ normalized: String) -> Bool {
+        let triggers = [
+            "briefing du matin",
+            "briefing matinal",
+            "mon briefing",
+            "resume de ma journee",
+            "point du matin"
+        ]
+        return triggers.contains { normalized.contains($0) }
+    }
+
+    private static func isSaveCarSpot(_ normalized: String) -> Bool {
+        let triggers = [
+            "retiens ou j ai gare",
+            "retiens ou je suis gare",
+            "enregistre ma voiture",
+            "enregistre ma place de parking",
+            "sauvegarde ma place de parking",
+            "note ou j ai gare",
+            "je suis gare ici",
+            "j ai gare ma voiture ici"
+        ]
+        return triggers.contains { normalized.contains($0) }
+    }
+
+    private static func isFindCarSpot(_ normalized: String) -> Bool {
+        let triggers = [
+            "ou est ma voiture",
+            "ou j ai gare ma voiture",
+            "ou ai je gare",
+            "retrouve ma voiture",
+            "ou est garee ma voiture",
+            "ou est ma place de parking"
+        ]
+        return triggers.contains { normalized.contains($0) }
+    }
+
+    private static func isMealPhotoCommand(_ normalized: String) -> Bool {
+        let triggers = [
+            "analyse ce repas",
+            "analyse mon repas",
+            "note ce repas",
+            "enregistre ce repas",
+            "photographie ce repas",
+            "photo de mon repas",
+            "prends mon repas en photo",
+            "calories dans ce plat",
+            "calories de ce plat",
+            "calories de ce repas",
+            "analyse ce plat",
+            "note ce plat",
+            "enregistre ce plat"
+        ]
+        return triggers.contains { normalized.contains($0) }
+    }
+
+    private static func isOCRReadCommand(_ normalized: String) -> Bool {
+        let triggers = [
+            "lis ce menu",
+            "lis moi ce menu",
+            "lis cette notice",
+            "lis moi cette notice",
+            "lis ce panneau",
+            "lis moi ce panneau",
+            "lis ce texte",
+            "lis moi ce texte",
+            "lis cette etiquette",
+            "lis cette affiche"
+        ]
+        return triggers.contains { normalized.contains($0) }
     }
 
     static func normalizeForMatching(_ text: String) -> String {

@@ -56,20 +56,24 @@ private struct CommandCategory: Identifiable {
 
     static let catalog: [CommandCategory] = [
         CommandCategory(
-            title: "Contrôle vocal",
+            title: "Contrôle vocal & Fluidité",
             systemImage: "waveform",
             examples: [
                 CommandExample(
                     phrase: "« Maya, … »",
-                    usage: "Réveille Maya à tout moment et pose ta question dans la même phrase."
+                    usage: "Réveille Maya à tout moment (veille continue automatique dès l'ouverture)."
                 ),
                 CommandExample(
                     phrase: "« … point »",
-                    usage: "Termine ta phrase par « point » pour déclencher la réponse immédiatement."
+                    usage: "Déclenche immédiatement la réponse (0,20 s) sans attendre la fin de silence."
                 ),
                 CommandExample(
                     phrase: "« Merci » ou « Merci Maya »",
                     usage: "Met la conversation en pause et replace Maya en veille silencieuse."
+                ),
+                CommandExample(
+                    phrase: "« Maya » ou « Stop » pendant qu'elle parle",
+                    usage: "Coupe la parole à Maya immédiatement (Barge-in sur lunettes et AirPods)."
                 ),
                 CommandExample(
                     phrase: "« Maya, désactive-toi »",
@@ -82,47 +86,63 @@ private struct CommandCategory: Identifiable {
             ]
         ),
         CommandCategory(
-            title: "Photo & Vision",
+            title: "Vision, Repas, OCR & Parking",
             systemImage: "camera",
             examples: [
                 CommandExample(
-                    phrase: "« Maya, prends une photo »",
-                    usage: "Prend une photo (iPhone ou Ray-Ban Meta) et l'enregistre dans ta galerie."
+                    phrase: "« Maya, analyse ce repas » / « Note ce repas »",
+                    usage: "Prend la photo, estime calories et macros et l'enregistre dans Repas & Suivi (copie 1 clic vers Google Health)."
                 ),
                 CommandExample(
-                    phrase: "« Qu'est-ce qu'il y a devant moi ? »",
-                    usage: "Prend une photo, la sauvegarde dans ta galerie et l'analyse à voix haute."
+                    phrase: "« Lis ce menu » / « Lis cette notice / ce panneau »",
+                    usage: "Mode Lecture OCR rapide : lit le texte et résume prix, allergènes ou consignes clés."
+                ),
+                CommandExample(
+                    phrase: "« Retiens où j'ai garé ma voiture »",
+                    usage: "Enregistre une photo et la position GPS exacte dans Repas & Suivi → Parking."
+                ),
+                CommandExample(
+                    phrase: "« Où est ma voiture ? »",
+                    usage: "Donne l'adresse enregistrée et ouvre l'itinéraire piéton dans Apple Plans."
+                ),
+                CommandExample(
+                    phrase: "« Maya, traduis ce que j'entends »",
+                    usage: "Active le traducteur en direct dans l'oreille (vers français, anglais, espagnol…)."
+                ),
+                CommandExample(
+                    phrase: "« Prends une photo » / « Qu'est-ce qu'il y a devant moi ? »",
+                    usage: "Capture et sauvegarde dans ta galerie Photos (avec ou sans analyse Gemini)."
                 ),
                 CommandExample(
                     phrase: "« Analyse la dernière photo de ma galerie »",
-                    usage: "Lit la dernière image de ta photothèque pour la décrire ou la traduire."
-                ),
-                CommandExample(
-                    phrase: "« Prends une photo et traduis ce texte »",
-                    usage: "Capture, enregistre et lit la traduction en français."
+                    usage: "Lit et décrit la dernière image de ta photothèque iPhone."
                 )
             ]
         ),
         CommandCategory(
-            title: "Internet & Localisation",
-            systemImage: "globe",
+            title: "Briefing, Réunions & Modes",
+            systemImage: "sparkles",
             examples: [
                 CommandExample(
-                    phrase: "« Quel temps fait-il ici ? »",
-                    usage: "Combine ta position GPS et la recherche Google en temps réel."
+                    phrase: "« Maya, mon briefing du matin »",
+                    usage: "Résume météo locale, rendez-vous du jour, rappels, sommeil Fitbit et actualités."
                 ),
                 CommandExample(
-                    phrase: "« Quelles sont les actualités aujourd'hui ? »",
-                    usage: "Recherche en direct les infos, scores sportifs, horaires ou prix."
+                    phrase: "« Enregistre cette réunion » / « Enregistre ce cours »",
+                    usage: "Transcrit en continu puis enregistre un résumé structuré avec actions dans Notes Maya."
                 ),
                 CommandExample(
-                    phrase: "« Où suis-je exactement ? »",
-                    usage: "Donne ta rue, ta ville et ton code postal via le GPS de l'iPhone."
+                    phrase: "« Termine la réunion » / « Quitte le mode traducteur »",
+                    usage: "Ferme le mode en cours (et génère aussitôt le résumé de la réunion)."
+                ),
+                CommandExample(
+                    phrase: "« Passe en mode Coach / Étude / Discret / Rapide »",
+                    usage: "Adapte le ton, la longueur des réponses et le volume vocal."
                 )
             ]
         ),
         CommandCategory(
-            title: "Mémoire, Voix & Notes",
+            title: "Mémoire, Voix connues & Notes",
             systemImage: "doc.text",
             examples: [
                 CommandExample(
@@ -130,8 +150,8 @@ private struct CommandCategory: Identifiable {
                     usage: "Enregistre un souvenir durable consultable dans Notes → Mémoire."
                 ),
                 CommandExample(
-                    phrase: "« Oublie que je prends mon café sans sucre »",
-                    usage: "Supprime un souvenir devenu obsolète de la mémoire de Maya."
+                    phrase: "« Oublie que… »",
+                    usage: "Supprime un souvenir obsolète de la mémoire de Maya."
                 ),
                 CommandExample(
                     phrase: "« De quoi on a parlé la semaine dernière sur… ? »",
@@ -148,64 +168,60 @@ private struct CommandCategory: Identifiable {
             ]
         ),
         CommandCategory(
-            title: "Agenda, Rappels & Réveils",
-            systemImage: "calendar",
-            examples: [
-                CommandExample(
-                    phrase: "« Quels sont mes rendez-vous demain ? »",
-                    usage: "Consulte ton Calendrier Apple (et Google Agenda s'il est synchronisé dans iOS)."
-                ),
-                CommandExample(
-                    phrase: "« Ajoute un RDV dentiste mardi à 14 h »",
-                    usage: "Crée directement l'événement dans le Calendrier Apple."
-                ),
-                CommandExample(
-                    phrase: "« Rappelle-moi d'appeler Paul ce soir »",
-                    usage: "Ajoute la tâche dans l'app Apple Rappels."
-                ),
-                CommandExample(
-                    phrase: "« Mets un minuteur de 10 minutes »",
-                    usage: "Lance une alerte sonore à l'échéance demandée."
-                ),
-                CommandExample(
-                    phrase: "« Mets un réveil à 7 h 30 »",
-                    usage: "Programme l'alerte et déclenche le raccourci Horloge « Maya Réveil »."
-                )
-            ]
-        ),
-        CommandCategory(
-            title: "Santé Google Fitbit",
+            title: "Santé, Fitbit & Habitudes",
             systemImage: "heart",
             examples: [
                 CommandExample(
-                    phrase: "« Combien de pas j'ai fait aujourd'hui ? »",
-                    usage: "Lit tes pas, ta distance, tes calories et tes minutes actives Fitbit."
+                    phrase: "« J'ai bu un verre d'eau » / « J'ai fait ma séance de sport »",
+                    usage: "Enregistre ton hydratation et tes habitudes dans Repas & Suivi → Habitudes."
                 ),
                 CommandExample(
-                    phrase: "« Comment j'ai dormi cette nuit ? »",
-                    usage: "Résume ta durée totale de sommeil et tes phases (profond, léger, REM)."
+                    phrase: "« Quel est mon bilan hydratation / repas du jour ? »",
+                    usage: "Résume tes verres d'eau, tes repas photographiés et tes calories du jour."
                 ),
                 CommandExample(
-                    phrase: "« Quelle est ma fréquence cardiaque ? »",
-                    usage: "Donne ta fréquence cardiaque au repos synchronisée depuis Fitbit."
+                    phrase: "« Combien de pas aujourd'hui ? » / « Comment j'ai dormi ? »",
+                    usage: "Lit tes pas, calories, sommeil et fréquence cardiaque depuis Google Fitbit."
                 )
             ]
         ),
         CommandCategory(
-            title: "Contacts, Plans & iPhone",
+            title: "Agenda, Rappels GPS & Réveils",
+            systemImage: "calendar",
+            examples: [
+                CommandExample(
+                    phrase: "« Rappelle-moi d'acheter du lait quand j'arrive à la maison »",
+                    usage: "Crée un rappel géolocalisé à l'arrivée ou au départ d'un lieu favori ou d'une adresse."
+                ),
+                CommandExample(
+                    phrase: "« Quels sont mes rendez-vous demain ? » / « Ajoute un RDV… »",
+                    usage: "Consulte ou crée un événement dans ton Calendrier Apple."
+                ),
+                CommandExample(
+                    phrase: "« Mets un minuteur de 10 minutes » / « Mets un réveil à 7 h 30 »",
+                    usage: "Lance une alerte sonore et le raccourci Horloge « Maya Réveil »."
+                )
+            ]
+        ),
+        CommandCategory(
+            title: "Messages, Musique, Plans & Hors-ligne",
             systemImage: "iphone",
             examples: [
                 CommandExample(
-                    phrase: "« Appelle Maman » / « Prépare un SMS pour… »",
-                    usage: "Retrouve le numéro dans tes Contacts et ouvre l'appel ou Messages."
+                    phrase: "« Prépare un WhatsApp pour Sarah… » / « Prépare un mail pour… »",
+                    usage: "Retrouve le contact et ouvre un brouillon WhatsApp ou Apple Mail pré-rempli."
                 ),
                 CommandExample(
-                    phrase: "« Itinéraire vers la Tour Eiffel »",
-                    usage: "Ouvre directement le guidage dans Apple Plans."
+                    phrase: "« Appelle Maman » / « Prépare un SMS… » / « Itinéraire vers… »",
+                    usage: "Lance un appel, ouvre Messages ou un guidage Apple Plans."
                 ),
                 CommandExample(
-                    phrase: "« Quel est le niveau de batterie ? »",
-                    usage: "Indique la batterie restante de l'iPhone et la sortie audio active."
+                    phrase: "« Mets pause » / « Chanson suivante » / « Reprends la musique »",
+                    usage: "Contrôle la lecture musicale et podcasts sur iPhone."
+                ),
+                CommandExample(
+                    phrase: "Mode Hors-ligne automatique (avion / métro)",
+                    usage: "Sans réseau, Maya répond quand même sur l'heure, la batterie, tes notes, ta mémoire, tes repas, ta voiture et les minuteurs."
                 )
             ]
         )

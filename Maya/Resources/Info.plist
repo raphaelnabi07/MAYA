@@ -44,6 +44,10 @@
 		<string>tel</string>
 		<string>sms</string>
 		<string>maps</string>
+		<string>mailto</string>
+		<string>whatsapp</string>
+		<string>spotify</string>
+		<string>music</string>
 	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
@@ -57,8 +61,12 @@
 	<string>Maya utilise la caméra arrière de l'iPhone pour photographier et analyser ce qui se trouve devant vous.</string>
 	<key>NSContactsUsageDescription</key>
 	<string>Maya accède à vos contacts pour retrouver un numéro ou lancer un appel à votre demande.</string>
+	<key>NSAppleMusicUsageDescription</key>
+	<string>Maya contrôle la lecture de votre musique et de vos podcasts à la voix.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Maya utilise votre localisation pour la météo locale, enregistrer votre place de parking et déclencher vos rappels de lieu.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Maya utilise votre localisation pour la météo locale, les adresses à proximité et les itinéraires.</string>
+	<string>Maya utilise votre localisation pour la météo locale, les adresses à proximité, votre place de parking et les itinéraires.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Maya utilise le microphone de vos lunettes Ray-Ban Meta, de vos AirPods ou de votre iPhone pour vous écouter.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

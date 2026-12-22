@@ -5,8 +5,10 @@ import UIKit
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Query private var voiceProfiles: [VoiceProfile]
+    @Query private var savedPlaces: [SavedPlace]
     @ObservedObject var controller: MayaAssistantController
     @ObservedObject var settings: AppSettings
+    @ObservedObject private var usageTracker = UsageTracker.shared
 
     @State private var vertexKeyInput: String = ""
     @State private var elevenLabsKeyInput: String = ""
@@ -23,6 +25,7 @@ struct SettingsView: View {
     @State private var isConnectingFitbit = false
     @State private var isFitbitConnected = false
     @State private var showingVoiceProfiles = false
+    @State private var showingSavedPlaces = false
 
     init(controller: MayaAssistantController) {
         self.controller = controller
@@ -33,8 +36,10 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 appearanceSection
+                personalityAndSpeedSection
                 profileSection
                 aiModelSection
+                usageCostSection
                 apiKeysSection
                 capabilitiesAndFitbitSection
                 photoAndGlassesSection
@@ -60,6 +65,10 @@ struct SettingsView: View {
                 VoiceProfilesView(controller: controller)
                     .preferredColorScheme(settings.themeMode.colorScheme)
             }
+            .sheet(isPresented: $showingSavedPlaces) {
+                SavedPlacesView(controller: controller)
+                    .preferredColorScheme(settings.themeMode.colorScheme)
+            }
         }
     }
 
@@ -79,6 +88,77 @@ struct SettingsView: View {
         .listRowBackground(Color.mayaCard)
     }
 
+    private var personalityAndSpeedSection: some View {
+        Section {
+            Picker("Mode de Maya", selection: $settings.personalityMode) {
+                ForEach(AssistantPersonalityMode.allCases) { mode in
+                    Text(mode.displayName).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("Délai fin de phrase")
+                    Spacer()
+                    Text(String(format: "%.2f s", settings.endOfUtteranceSilence))
+                        .font(.caption.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(Color.mayaAccent)
+                }
+                Slider(value: $settings.endOfUtteranceSilence, in: 0.80...2.00, step: 0.05)
+                    .tint(Color.mayaAccent)
+            }
+
+            Toggle("Streaming vocal rapide", isOn: $settings.streamingVoiceEnabled)
+                .tint(Color.mayaAccent)
+
+            Toggle("Couper la parole (Barge-in)", isOn: $settings.bargeInEnabled)
+                .tint(Color.mayaAccent)
+        } header: {
+            Text("Comportement & Réactivité")
+        } footer: {
+            Text("\(settings.personalityMode.shortDescription). Le Barge-in permet de dire « Maya » ou « Stop » pendant qu'elle parle avec tes lunettes ou AirPods.")
+        }
+        .listRowBackground(Color.mayaCard)
+    }
+
+    private var usageCostSection: some View {
+        let snap = usageTracker.snapshot()
+        return Section {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("Crédits mensuels estimés")
+                        .font(.subheadline.weight(.medium))
+                    Spacer()
+                    Text(snap.formattedCostSummary)
+                        .font(.caption.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(Color.mayaAccent)
+                }
+
+                ProgressView(value: snap.budgetProgress)
+                    .tint(Color.mayaAccent)
+
+                HStack {
+                    Text("Aujourd'hui : \(snap.todayRequests) req.")
+                    Spacer()
+                    Text("Mois : \(snap.monthRequests) req.")
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+            }
+            .padding(.vertical, 2)
+
+            Button("Réinitialiser le compteur", role: .destructive) {
+                usageTracker.reset()
+            }
+            .font(.caption)
+        } header: {
+            Text("Consommation Google Cloud (estimation)")
+        }
+        .listRowBackground(Color.mayaCard)
+    }
+
     private var profileSection: some View {
         Section {
             TextField("Ton prénom (ex. Raphaël)", text: $settings.userFirstName)
@@ -93,6 +173,23 @@ struct SettingsView: View {
                         .foregroundStyle(.primary)
                     Spacer()
                     Text("\(voiceProfiles.count)")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+
+            Button {
+                showingSavedPlaces = true
+            } label: {
+                HStack {
+                    Label("Lieux favoris (rappels GPS)", systemImage: "mappin.and.ellipse")
+                        .foregroundStyle(.primary)
+                    Spacer()
+                    Text("\(savedPlaces.count)")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
