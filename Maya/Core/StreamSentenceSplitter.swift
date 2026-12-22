@@ -51,7 +51,11 @@ struct StreamSentenceSplitter: Sendable {
 
             guard let cut = splitIndex else { break }
             let sentence = String(buffer[..<cut]).trimmingCharacters(in: .whitespacesAndNewlines)
-            buffer = String(buffer[cut...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            var remainder = String(buffer[cut...])
+            while let first = remainder.first, first.isWhitespace || first.isNewline {
+                remainder.removeFirst()
+            }
+            buffer = remainder
             if !sentence.isEmpty {
                 emitted.append(sentence)
             }
