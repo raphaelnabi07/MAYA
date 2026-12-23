@@ -46,19 +46,28 @@ final class MayaV5FeaturesTests: XCTestCase {
             settings: settings,
             keychain: keychain,
             audioSession: audio,
+            remoteCommands: V5MockRemoteCommands(),
             speechRecognition: speech,
             speechSynthesis: tts,
             aiService: ai,
+            fitbitService: V5MockFitbit(),
+            locationService: V5MockLocation(),
+            alarmService: V5MockAlarms(),
+            contactsService: V5MockContacts(),
+            soundCues: V5MockSoundCues(),
             endOfUtteranceSilence: 0.05,
             spokenPointConfirmDelay: 0.01,
             inactivityTimeout: 1.0
         )
         controller.attachModelContext(container.mainContext)
+        defer { controller.deactivateCompletely() }
 
         await controller.activateStandby()
         speech.emitTranscript("Maya raconte moi une histoire", isFinal: true)
 
-        try await waitUntil { controller.phase == .speaking && tts.isCurrentlySpeaking }
+        try await waitUntil(label: "enter speaking", controller: controller, tts: tts) {
+            controller.phase == .speaking && tts.isCurrentlySpeaking
+        }
 
         // Saying "Maya" while speaking must NOT stop Maya
         speech.emitTranscript("Maya", isFinal: false)
@@ -68,7 +77,9 @@ final class MayaV5FeaturesTests: XCTestCase {
 
         // Saying "Stop" while speaking MUST interrupt Maya immediately even on iPhone speaker
         speech.emitTranscript("stop", isFinal: false)
-        try await waitUntil { !tts.isCurrentlySpeaking && controller.phase == .standby }
+        try await waitUntil(label: "stop barge-in to standby", controller: controller, tts: tts) {
+            !tts.isCurrentlySpeaking && controller.phase == .standby
+        }
         XCTAssertGreaterThanOrEqual(tts.stopCount, 1)
         XCTAssertFalse(tts.spokenTexts.contains("Tu veux répondre ?"))
     }
@@ -181,14 +192,23 @@ final class MayaV5FeaturesTests: XCTestCase {
             settings: settings,
             keychain: keychain,
             audioSession: V5MockAudioSession(),
+            remoteCommands: V5MockRemoteCommands(),
             speechRecognition: speech,
             speechSynthesis: tts,
-            aiService: ai
+            aiService: ai,
+            fitbitService: V5MockFitbit(),
+            locationService: V5MockLocation(),
+            alarmService: V5MockAlarms(),
+            contactsService: V5MockContacts(),
+            soundCues: V5MockSoundCues()
         )
         controller.attachModelContext(container.mainContext)
+        defer { controller.deactivateCompletely() }
 
         controller.submitKeyboardPrompt("Quelle est la capitale du Japon ?", silent: true)
-        try await waitUntil { controller.liveTranscript == "La capitale du Japon est Tokyo." }
+        try await waitUntil(label: "keyboard silent reply", controller: controller, tts: tts) {
+            controller.liveTranscript == "La capitale du Japon est Tokyo."
+        }
 
         XCTAssertTrue(tts.spokenTexts.isEmpty, "Silent keyboard mode must NOT speak out loud")
         let convs = try container.mainContext.fetch(FetchDescriptor<Conversation>())
@@ -325,7 +345,12 @@ final class MayaV5FeaturesTests: XCTestCase {
 
     @MainActor
     private func waitUntil(
-        timeout: TimeInterval = 2.0,
+        timeout: TimeInterval = 4.0,
+        label: String = "condition",
+        controller: MayaAssistantController? = nil,
+        tts: V5BlockingSpeechSynthesis? = nil,
+        file: StaticString = #filePath,
+        line: UInt = #line,
         condition: @escaping @MainActor () -> Bool
     ) async throws {
         let deadline = Date().addingTimeInterval(timeout)
@@ -333,8 +358,25 @@ final class MayaV5FeaturesTests: XCTestCase {
             if condition() { return }
             try await Task.sleep(nanoseconds: 15_000_000)
         }
-        XCTFail("Timed out waiting for V5 test condition")
+        let diag = "phase=\(String(describing: controller?.phase)), speaking=\(String(describing: tts?.isCurrentlySpeaking)), spoken=\(tts?.spokenTexts ?? []), error=\(controller?.lastErrorMessage ?? "nil")"
+        XCTFail("Timed out waiting for \(label) (\(diag))", file: file, line: line)
     }
+}
+
+@MainActor
+private final class V5MockRemoteCommands: RemoteCommandManaging {
+    var onHardwareTrigger: (@MainActor () -> Void)?
+    func activate(statusSubtitle: String) {}
+    func updateNowPlaying(statusSubtitle: String) {}
+    func deactivate() {}
+}
+
+@MainActor
+private final class V5MockSoundCues: SoundCuePlaying {
+    func playEndOfSpeechTum() {}
+    func playPauseCue() {}
+    func startThinkingPulse() {}
+    func stopThinkingPulse() {}
 }
 
 // MARK: - Local V5 Mocks

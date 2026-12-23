@@ -1703,34 +1703,54 @@ final class MayaAssistantController: ObservableObject {
         _ = await speakWithOptionalBargeIn(sentence, generation: generation)
     }
 
+    private func startStopOnlyBargeInListener(generation: UUID) -> UUID? {
+        let sessionID = try? speechRecognition.startListening(
+            locale: Locale(identifier: "fr-FR"),
+            contextualStrings: ["stop", "Stop"],
+            onTranscript: { [weak self] sid, partial, _ in
+                guard let self, self.activeListeningSessionID == sid, self.phase == .speaking else { return }
+                if IntentClassifier.isStopBargeInPhrase(partial) {
+                    self.bargeInTriggered = true
+                    self.speechSynthesis.stop()
+                }
+            },
+            onError: { [weak self] sid, _ in
+                guard let self,
+                      self.activeListeningSessionID == sid,
+                      self.phase == .speaking,
+                      self.conversationGeneration == generation,
+                      !self.bargeInTriggered else { return }
+                // Automatically re-arm stop-only listening if ASR times out during a long reply.
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                    guard let self,
+                          self.phase == .speaking,
+                          self.conversationGeneration == generation,
+                          !self.bargeInTriggered else { return }
+                    if let nextID = self.startStopOnlyBargeInListener(generation: generation) {
+                        self.activeListeningSessionID = nextID
+                    }
+                }
+            }
+        )
+        return sessionID
+    }
+
     private func speakWithOptionalBargeIn(_ text: String, generation: UUID) async -> Bool {
         bargeInTriggered = false
         // Enabled across ALL audio routes (iPhone speaker via AEC .voiceChat, AirPods, Ray-Ban Meta).
         // ONLY the word "stop" interrupts playback (not "Maya").
         let enableBargeIn = settings.bargeInEnabled
 
-        var bargeSessionID: UUID?
-        if enableBargeIn {
-            bargeSessionID = try? speechRecognition.startListening(
-                locale: Locale(identifier: "fr-FR"),
-                contextualStrings: ["stop", "Stop"],
-                onTranscript: { [weak self] sid, partial, _ in
-                    guard let self, self.activeListeningSessionID == sid, self.phase == .speaking else { return }
-                    if IntentClassifier.isStopBargeInPhrase(partial) {
-                        self.bargeInTriggered = true
-                        self.speechSynthesis.stop()
-                    }
-                },
-                onError: { _, _ in }
-            )
-            if let bargeSessionID {
-                activeListeningSessionID = bargeSessionID
-            }
+        var startedBargeIn = false
+        if enableBargeIn, let bargeSessionID = startStopOnlyBargeInListener(generation: generation) {
+            activeListeningSessionID = bargeSessionID
+            startedBargeIn = true
         }
 
         await speakDirect(text)
 
-        if bargeSessionID != nil {
+        if startedBargeIn {
             activeListeningSessionID = nil
             speechRecognition.stopListening()
         }
