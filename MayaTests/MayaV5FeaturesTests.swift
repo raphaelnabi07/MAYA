@@ -246,28 +246,33 @@ final class MayaV5FeaturesTests: XCTestCase {
         )
     }
 
-    // MARK: - 5. Fitbit OAuth Validation & Basic Auth
+    // MARK: - 5. Google Health / Fitbit OAuth Validation & Reversed iOS Redirect URI
 
-    func testFitbitValidationRejectsGoogleCloudKeysAndBuildsBasicAuth() {
+    func testGoogleHealthOAuthValidationAndReversedRedirectURI() {
         XCTAssertEqual(FitbitService.validateClientID(""), .missingClientID)
 
         if case .invalidClientIDFormat(let msg) = FitbitService.validateClientID("AIzaSyD-google-cloud-api-key") {
-            XCTAssertTrue(msg.contains("dev.fitbit.com"))
+            XCTAssertTrue(msg.contains("apps.googleusercontent.com"))
         } else {
             XCTFail("Expected invalidClientIDFormat for Google Cloud API key")
         }
 
-        if case .invalidClientIDFormat = FitbitService.validateClientID("12345.apps.googleusercontent.com") {
-            // Expected
+        if case .invalidClientIDFormat(let msg) = FitbitService.validateClientID("23QWER") {
+            XCTAssertTrue(msg.contains("dev.fitbit.com"))
         } else {
-            XCTFail("Expected invalidClientIDFormat for Google OAuth Client ID")
+            XCTFail("Expected invalidClientIDFormat for retired legacy Fitbit Client ID")
         }
 
-        XCTAssertNil(FitbitService.validateClientID("23QWER"))
-
-        let header = FitbitService.makeBasicAuthHeader(clientID: "23QWER", clientSecret: "mysecret123")
-        XCTAssertEqual(header, "Basic \(Data("23QWER:mysecret123".utf8).base64EncodedString())")
-        XCTAssertNil(FitbitService.makeBasicAuthHeader(clientID: "23QWER", clientSecret: ""))
+        let validIOSClientID = "306637181499-abc123def.apps.googleusercontent.com"
+        XCTAssertNil(FitbitService.validateClientID(validIOSClientID))
+        XCTAssertEqual(
+            FitbitService.reversedClientIDScheme(from: validIOSClientID),
+            "com.googleusercontent.apps.306637181499-abc123def"
+        )
+        XCTAssertEqual(
+            FitbitService.redirectURI(for: validIOSClientID),
+            "com.googleusercontent.apps.306637181499-abc123def:/oauth2redirect/google"
+        )
     }
 
     // MARK: - 6. FR/EN Language Detection & Multimodal Audio WAV Encoding

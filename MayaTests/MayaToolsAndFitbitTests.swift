@@ -249,7 +249,7 @@ final class MayaToolsAndFitbitTests: XCTestCase {
 
         ToolsMockURLProtocol.setHandler { request in
             let urlStr = request.url?.absoluteString ?? ""
-            if urlStr.contains("/oauth2/token") {
+            if urlStr.contains("oauth2.googleapis.com/token") {
                 refreshed = true
                 let tokenJSON = """
                 {"access_token":"fresh-token","refresh_token":"fresh-refresh"}
@@ -263,36 +263,63 @@ final class MayaToolsAndFitbitTests: XCTestCase {
                 return (http, Data())
             }
 
-            if urlStr.contains("/activities/date/") {
+            if urlStr.contains("/dataTypes/steps/") {
                 let json = """
-                {
-                  "summary": {
-                    "steps": 8150,
-                    "caloriesOut": 2140,
-                    "fairlyActiveMinutes": 25,
-                    "veryActiveMinutes": 15,
-                    "distances": [{ "activity": "total", "distance": 6.12 }]
-                  }
-                }
+                { "dailyRollupDataPoints": [{ "steps": { "countSum": "8150" } }] }
                 """.data(using: .utf8)!
                 return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, json)
             }
 
-            if urlStr.contains("/activities/heart/") {
+            if urlStr.contains("/dataTypes/distance/") {
                 let json = """
-                { "activities-heart": [{ "value": { "restingHeartRate": 61 } }] }
+                { "dailyRollupDataPoints": [{ "distance": { "metersSum": 6120 } }] }
+                """.data(using: .utf8)!
+                return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, json)
+            }
+
+            if urlStr.contains("/dataTypes/total-calories/") {
+                let json = """
+                { "dailyRollupDataPoints": [{ "totalCalories": { "energyKilocalories": 2140.2 } }] }
+                """.data(using: .utf8)!
+                return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, json)
+            }
+
+            if urlStr.contains("/dataTypes/active-minutes/") {
+                let json = """
+                { "dailyRollupDataPoints": [{ "activeMinutes": { "minutesSum": 40 } }] }
+                """.data(using: .utf8)!
+                return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, json)
+            }
+
+            if urlStr.contains("/dataTypes/daily-resting-heart-rate/") {
+                let json = """
+                { "dailyRollupDataPoints": [{ "dailyRestingHeartRate": { "beatsPerMinute": 61 } }] }
                 """.data(using: .utf8)!
                 return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, json)
             }
 
             let sleepJSON = """
-            { "summary": { "totalMinutesAsleep": 455, "stages": { "deep": 92, "light": 250, "rem": 113 } } }
+            {
+              "reconciledDataPoints": [{
+                "sleep": {
+                  "summary": { "minutesAsleep": 455 },
+                  "stages": [
+                    { "type": "DEEP", "durationSeconds": 5520 },
+                    { "type": "LIGHT", "durationSeconds": 15000 },
+                    { "type": "REM", "durationSeconds": 6780 }
+                  ]
+                }
+              }]
+            }
             """.data(using: .utf8)!
             return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, sleepJSON)
         }
 
         let service = FitbitService(keychain: keychain, session: makeMockSession())
-        let summary = try await service.fetchHealthSummary(date: "today", clientID: "CLIENT_1")
+        let summary = try await service.fetchHealthSummary(
+            date: "today",
+            clientID: "306637181499-abc123.apps.googleusercontent.com"
+        )
 
         XCTAssertTrue(refreshed)
         XCTAssertEqual(keychain.load(.fitbitAccessToken), "fresh-token")

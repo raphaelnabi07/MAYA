@@ -16,7 +16,7 @@ struct FitbitHealthSummary: Sendable, Equatable {
     let sleepRemMinutes: Int?
 
     var formattedSummary: String {
-        var parts: [String] = ["Données Fitbit pour \(date) :"]
+        var parts: [String] = ["Données Google Health / Fitbit pour \(date) :"]
         if let steps { parts.append("Pas : \(steps)") }
         if let distanceKm { parts.append(String(format: "Distance : %.2f km", distanceKm)) }
         if let caloriesBurned { parts.append("Calories brûlées : \(caloriesBurned) kcal") }
@@ -36,7 +36,7 @@ struct FitbitHealthSummary: Sendable, Equatable {
             parts.append(sleepStr)
         }
         if parts.count == 1 {
-            return "Aucune donnée Fitbit enregistrée pour \(date)."
+            return "Aucune donnée Google Health / Fitbit enregistrée pour \(date)."
         }
         return parts.joined(separator: " | ")
     }
@@ -80,20 +80,25 @@ enum FitbitError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .missingClientID:
-            return "Saisis d'abord ton Client ID Fitbit (créé sur dev.fitbit.com) dans les Réglages."
+            return "Saisis d'abord ton ID client OAuth iOS Google Cloud (…apps.googleusercontent.com) dans les Réglages."
         case .invalidClientIDFormat(let hint):
             return hint
         case .notConnected:
-            return "Ton compte Google Fitbit n'est pas encore connecté. Connecte-le dans Maya → Réglages → Google Fitbit."
+            return "Ton compte Google Health / Fitbit n'est pas encore connecté. Connecte-le dans Maya → Réglages → Google Health / Fitbit."
         case .authCancelled:
-            return "Connexion Fitbit annulée."
+            return "Connexion Google Health annulée."
         case .oauthDenied(let detail):
-            return "Fitbit a refusé l'autorisation : \(detail)"
+            return "Google a refusé l'autorisation : \(detail)"
         case .tokenExchangeFailed(let detail):
-            let suffix = detail.isEmpty ? "Vérifie ton Client ID, ton Client Secret (si app Personal) et l'URL de redirection maya://fitbit-auth sur dev.fitbit.com." : detail
-            return "Échange de jeton Fitbit impossible : \(suffix)"
+            let suffix = detail.isEmpty
+                ? "Vérifie que tu utilises bien un ID client OAuth de type iOS (Bundle ID : com.maya.assistant) et que ton compte Gmail est ajouté dans les Utilisateurs tests sur Google Cloud."
+                : detail
+            return "Échange de jeton Google impossible : \(suffix)"
         case .apiError(let code):
-            return "Erreur API Fitbit (HTTP \(code))."
+            if code == 403 {
+                return "Accès Google Health API refusé (403). Active « Google Health API » dans Google Cloud Console → Bibliothèque."
+            }
+            return "Erreur Google Health API (HTTP \(code))."
         }
     }
 }
@@ -112,10 +117,18 @@ extension FitbitProviding {
     }
 }
 
+/// Connects to Google Health API v4 (which replaced the retired legacy Fitbit Web API / dev.fitbit.com)
+/// via native Google Cloud OAuth 2.0 + PKCE using ASWebAuthenticationSession.
 @MainActor
 final class FitbitService: NSObject, FitbitProviding {
-    static let redirectURI = "maya://fitbit-auth"
-    static let callbackScheme = "maya"
+    static let googleAuthorizeEndpoint = "https://accounts.google.com/o/oauth2/v2/auth"
+    static let googleTokenEndpoint = "https://oauth2.googleapis.com/token"
+    static let googleHealthBaseURL = "https://health.googleapis.com/v4"
+    static let googleHealthScopes = [
+        "https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly",
+        "https://www.googleapis.com/auth/googlehealth.sleep.readonly",
+        "https://www.googleapis.com/auth/googlehealth.health_metrics_and_measurements.readonly"
+    ].joined(separator: " ")
 
     private let keychain: KeychainStoring
     private let session: URLSession
@@ -136,29 +149,37 @@ final class FitbitService: NSObject, FitbitProviding {
         try? keychain.delete(.fitbitRefreshToken)
     }
 
-    /// Validates that the entered Client ID looks like a Fitbit dev.fitbit.com OAuth 2.0 Client ID
-    /// and catches common mistakes (pasting a Google Cloud API key or Google OAuth Client ID).
+    /// Validates a Google Cloud OAuth 2.0 Client ID (required since legacy dev.fitbit.com was retired).
     nonisolated static func validateClientID(_ raw: String) -> FitbitError? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return .missingClientID }
-        if trimmed.hasPrefix("AIza") || trimmed.contains("googleusercontent.com") || trimmed.contains("{") {
+        if trimmed.hasPrefix("AIza") || trimmed.contains("{") {
             return .invalidClientIDFormat(
-                "Tu as collé un identifiant Google Cloud. Fitbit exige un Client ID (6 caractères, ex. 23ABCD) créé gratuitement sur dev.fitbit.com/apps/new avec Callback URL : maya://fitbit-auth."
+                "Tu as collé une Clé API ou un JSON. Pour Google Health / Fitbit, crée un ID client OAuth 2.0 (type iOS, Bundle ID : com.maya.assistant) dans Google Cloud → Identifiants. Il finit par .apps.googleusercontent.com."
             )
         }
-        if trimmed.contains(" ") || trimmed.count > 24 {
+        guard trimmed.lowercased().hasSuffix(".apps.googleusercontent.com"), !trimmed.contains(" ") else {
             return .invalidClientIDFormat(
-                "Format du Client ID Fitbit invalide (un Client ID dev.fitbit.com fait généralement 6 caractères alphanumériques, sans espace)."
+                "L'ancien portail dev.fitbit.com est fermé. Utilise ton ID client OAuth 2.0 Google Cloud (format : 123456-xxx.apps.googleusercontent.com, type iOS, Bundle ID : com.maya.assistant)."
             )
         }
         return nil
     }
 
-    nonisolated static func makeBasicAuthHeader(clientID: String, clientSecret: String?) -> String? {
-        let secret = clientSecret?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !secret.isEmpty else { return nil }
-        let raw = "\(clientID):\(secret)"
-        return "Basic \(Data(raw.utf8).base64EncodedString())"
+    /// Computes Google's official iOS reversed client ID URL scheme:
+    /// `12345-abc.apps.googleusercontent.com` -> `com.googleusercontent.apps.12345-abc`
+    nonisolated static func reversedClientIDScheme(from clientID: String) -> String? {
+        let trimmed = clientID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let suffix = ".apps.googleusercontent.com"
+        guard trimmed.lowercased().hasSuffix(suffix) else { return nil }
+        let prefix = String(trimmed.dropLast(suffix.count))
+        guard !prefix.isEmpty else { return nil }
+        return "com.googleusercontent.apps.\(prefix)"
+    }
+
+    nonisolated static func redirectURI(for clientID: String) -> String? {
+        guard let scheme = reversedClientIDScheme(from: clientID) else { return nil }
+        return "\(scheme):/oauth2redirect/google"
     }
 
     func connect(clientID: String, clientSecret: String? = nil) async throws {
@@ -167,30 +188,36 @@ final class FitbitService: NSObject, FitbitProviding {
             throw validationError
         }
 
+        guard let callbackScheme = Self.reversedClientIDScheme(from: trimmedID),
+              let redirectURI = Self.redirectURI(for: trimmedID) else {
+            throw FitbitError.invalidClientIDFormat("Format d'ID client OAuth Google invalide.")
+        }
+
         let effectiveSecret = clientSecret?.trimmingCharacters(in: .whitespacesAndNewlines)
             ?? keychain.load(.fitbitClientSecret)?.trimmingCharacters(in: .whitespacesAndNewlines)
 
         let pkce = FitbitPKCE()
-        var components = URLComponents(string: "https://www.fitbit.com/oauth2/authorize")
+        var components = URLComponents(string: Self.googleAuthorizeEndpoint)
         components?.queryItems = [
             URLQueryItem(name: "response_type", value: "code"),
             URLQueryItem(name: "client_id", value: trimmedID),
-            URLQueryItem(name: "redirect_uri", value: Self.redirectURI),
-            URLQueryItem(name: "scope", value: "activity heartrate sleep profile"),
+            URLQueryItem(name: "redirect_uri", value: redirectURI),
+            URLQueryItem(name: "scope", value: Self.googleHealthScopes),
             URLQueryItem(name: "code_challenge", value: pkce.codeChallenge),
             URLQueryItem(name: "code_challenge_method", value: "S256"),
-            URLQueryItem(name: "prompt", value: "login consent")
+            URLQueryItem(name: "access_type", value: "offline"),
+            URLQueryItem(name: "prompt", value: "consent select_account")
         ]
 
         guard let authURL = components?.url else {
-            throw FitbitError.tokenExchangeFailed("URL OAuth invalide.")
+            throw FitbitError.tokenExchangeFailed("URL OAuth Google invalide.")
         }
 
         let callbackURL: URL = try await withCheckedThrowingContinuation { continuation in
             let webAuth = ASWebAuthenticationSession(
                 url: authURL,
-                callbackURLScheme: Self.callbackScheme
-            ) { url, error in
+                callbackURLScheme: callbackScheme
+            ) { url, _ in
                 if let url {
                     continuation.resume(returning: url)
                 } else {
@@ -210,13 +237,14 @@ final class FitbitService: NSObject, FitbitProviding {
             throw FitbitError.oauthDenied(desc)
         }
         guard let code = queryItems?.first(where: { $0.name == "code" })?.value else {
-            throw FitbitError.tokenExchangeFailed("Aucun code d'autorisation renvoyé sur maya://fitbit-auth.")
+            throw FitbitError.tokenExchangeFailed("Aucun code d'autorisation renvoyé par Google.")
         }
 
         try await exchangeCodeForToken(
             code: code,
             clientID: trimmedID,
             clientSecret: effectiveSecret,
+            redirectURI: redirectURI,
             verifier: pkce.codeVerifier
         )
     }
@@ -227,65 +255,116 @@ final class FitbitService: NSObject, FitbitProviding {
         }
 
         let normalizedDate = Self.normalizeDateArgument(date)
-        let effectiveToken: String
-        do {
-            let activityData = try await authorizedGET(
-                urlString: "https://api.fitbit.com/1/user/-/activities/date/\(normalizedDate).json",
-                accessToken: accessToken,
-                clientID: clientID
-            )
-            effectiveToken = keychain.load(.fitbitAccessToken) ?? accessToken
+        let (startComps, endComps, isoStart, isoEnd) = Self.civilDayRange(for: normalizedDate)
 
-            let heartData = try? await authorizedGET(
-                urlString: "https://api.fitbit.com/1/user/-/activities/heart/date/\(normalizedDate)/1d.json",
+        let dailyRollUpBody: [String: Any] = [
+            "range": [
+                "start": ["year": startComps.year ?? 2026, "month": startComps.month ?? 1, "day": startComps.day ?? 1],
+                "end": ["year": endComps.year ?? 2026, "month": endComps.month ?? 1, "day": endComps.day ?? 2]
+            ],
+            "windowSizeDays": 1
+        ]
+        let rollUpPayload = try JSONSerialization.data(withJSONObject: dailyRollUpBody)
+
+        // Primary call (triggers token refresh if 401)
+        let stepsData = try await authorizedPOST(
+            urlString: "\(Self.googleHealthBaseURL)/users/me/dataTypes/steps/dataPoints:dailyRollUp",
+            body: rollUpPayload,
+            accessToken: accessToken,
+            clientID: clientID
+        )
+        let effectiveToken = keychain.load(.fitbitAccessToken) ?? accessToken
+
+        let distanceData = try? await authorizedPOST(
+            urlString: "\(Self.googleHealthBaseURL)/users/me/dataTypes/distance/dataPoints:dailyRollUp",
+            body: rollUpPayload,
+            accessToken: effectiveToken,
+            clientID: clientID
+        )
+        let caloriesData = try? await authorizedPOST(
+            urlString: "\(Self.googleHealthBaseURL)/users/me/dataTypes/total-calories/dataPoints:dailyRollUp",
+            body: rollUpPayload,
+            accessToken: effectiveToken,
+            clientID: clientID
+        )
+        let activeMinutesData = try? await authorizedPOST(
+            urlString: "\(Self.googleHealthBaseURL)/users/me/dataTypes/active-minutes/dataPoints:dailyRollUp",
+            body: rollUpPayload,
+            accessToken: effectiveToken,
+            clientID: clientID
+        )
+        let restingHRData = try? await authorizedPOST(
+            urlString: "\(Self.googleHealthBaseURL)/users/me/dataTypes/daily-resting-heart-rate/dataPoints:dailyRollUp",
+            body: rollUpPayload,
+            accessToken: effectiveToken,
+            clientID: clientID
+        )
+
+        let sleepPayload = try? JSONSerialization.data(withJSONObject: [
+            "range": [
+                "startTime": isoStart,
+                "endTime": isoEnd
+            ]
+        ])
+        let sleepData: Data?
+        if let sleepPayload {
+            sleepData = try? await authorizedPOST(
+                urlString: "\(Self.googleHealthBaseURL)/users/me/dataTypes/sleep/dataPoints:reconcile",
+                body: sleepPayload,
                 accessToken: effectiveToken,
                 clientID: clientID
             )
-            let sleepData = try? await authorizedGET(
-                urlString: "https://api.fitbit.com/1.2/user/-/sleep/date/\(normalizedDate).json",
-                accessToken: effectiveToken,
-                clientID: clientID
-            )
-
-            return Self.parseHealthSummary(
-                date: normalizedDate,
-                activityJSON: activityData,
-                heartJSON: heartData,
-                sleepJSON: sleepData
-            )
-        } catch {
-            throw error
+        } else {
+            sleepData = nil
         }
+
+        return Self.parseGoogleHealthV4Summary(
+            date: normalizedDate,
+            stepsJSON: stepsData,
+            distanceJSON: distanceData,
+            caloriesJSON: caloriesData,
+            activeMinutesJSON: activeMinutesData,
+            restingHRJSON: restingHRData,
+            sleepJSON: sleepData
+        )
     }
 
-    // MARK: - Token Exchange & Auto Refresh
+    // MARK: - Google OAuth 2.0 Token Exchange & Auto Refresh
 
-    private func exchangeCodeForToken(code: String, clientID: String, clientSecret: String?, verifier: String) async throws {
-        guard let url = URL(string: "https://api.fitbit.com/oauth2/token") else {
-            throw FitbitError.tokenExchangeFailed("URL token Fitbit invalide.")
+    private func exchangeCodeForToken(
+        code: String,
+        clientID: String,
+        clientSecret: String?,
+        redirectURI: String,
+        verifier: String
+    ) async throws {
+        guard let url = URL(string: Self.googleTokenEndpoint) else {
+            throw FitbitError.tokenExchangeFailed("URL token Google invalide.")
         }
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        if let basicHeader = Self.makeBasicAuthHeader(clientID: clientID, clientSecret: clientSecret) {
-            request.setValue(basicHeader, forHTTPHeaderField: "Authorization")
-        }
 
-        var bodyComps = URLComponents()
-        bodyComps.queryItems = [
+        var items: [URLQueryItem] = [
             URLQueryItem(name: "client_id", value: clientID),
             URLQueryItem(name: "grant_type", value: "authorization_code"),
-            URLQueryItem(name: "redirect_uri", value: Self.redirectURI),
+            URLQueryItem(name: "redirect_uri", value: redirectURI),
             URLQueryItem(name: "code", value: code),
             URLQueryItem(name: "code_verifier", value: verifier)
         ]
+        if let secret = clientSecret?.trimmingCharacters(in: .whitespacesAndNewlines), !secret.isEmpty {
+            items.append(URLQueryItem(name: "client_secret", value: secret))
+        }
+
+        var bodyComps = URLComponents()
+        bodyComps.queryItems = items
         request.httpBody = bodyComps.percentEncodedQuery?.data(using: .utf8)
 
         let (data, response) = try await session.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
-            let serverMsg = Self.extractFitbitErrorMessage(from: data)
+            let serverMsg = Self.extractGoogleErrorMessage(from: data)
             throw FitbitError.tokenExchangeFailed(serverMsg.isEmpty ? "HTTP \(status)" : "HTTP \(status) — \(serverMsg)")
         }
 
@@ -296,23 +375,25 @@ final class FitbitService: NSObject, FitbitProviding {
         let trimmedID = clientID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let refreshToken = keychain.load(.fitbitRefreshToken),
               !trimmedID.isEmpty,
-              let url = URL(string: "https://api.fitbit.com/oauth2/token") else {
+              let url = URL(string: Self.googleTokenEndpoint) else {
             throw FitbitError.notConnected
         }
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        if let basicHeader = Self.makeBasicAuthHeader(clientID: trimmedID, clientSecret: keychain.load(.fitbitClientSecret)) {
-            request.setValue(basicHeader, forHTTPHeaderField: "Authorization")
-        }
 
-        var bodyComps = URLComponents()
-        bodyComps.queryItems = [
+        var items: [URLQueryItem] = [
             URLQueryItem(name: "client_id", value: trimmedID),
             URLQueryItem(name: "grant_type", value: "refresh_token"),
             URLQueryItem(name: "refresh_token", value: refreshToken)
         ]
+        if let secret = keychain.load(.fitbitClientSecret)?.trimmingCharacters(in: .whitespacesAndNewlines), !secret.isEmpty {
+            items.append(URLQueryItem(name: "client_secret", value: secret))
+        }
+
+        var bodyComps = URLComponents()
+        bodyComps.queryItems = items
         request.httpBody = bodyComps.percentEncodedQuery?.data(using: .utf8)
 
         let (data, response) = try await session.data(for: request)
@@ -329,7 +410,7 @@ final class FitbitService: NSObject, FitbitProviding {
     private func persistTokenResponse(_ data: Data) throws -> String {
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let accessToken = json["access_token"] as? String else {
-            throw FitbitError.tokenExchangeFailed("Réponse JSON sans access_token.")
+            throw FitbitError.tokenExchangeFailed("Réponse JSON Google sans access_token.")
         }
         try keychain.save(accessToken, for: .fitbitAccessToken)
         if let refreshToken = json["refresh_token"] as? String {
@@ -338,32 +419,39 @@ final class FitbitService: NSObject, FitbitProviding {
         return accessToken
     }
 
-    private nonisolated static func extractFitbitErrorMessage(from data: Data) -> String {
-        if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let errors = json["errors"] as? [[String: Any]],
-           let first = errors.first,
-           let message = first["message"] as? String {
-            return message
+    private nonisolated static func extractGoogleErrorMessage(from data: Data) -> String {
+        if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if let desc = json["error_description"] as? String, !desc.isEmpty {
+                return desc
+            }
+            if let errDict = json["error"] as? [String: Any], let msg = errDict["message"] as? String {
+                return msg
+            }
+            if let err = json["error"] as? String {
+                return err
+            }
         }
         return String(data: data, encoding: .utf8)?.prefix(160).description ?? ""
     }
 
-    private func performGET(url: URL, token: String) async throws -> (Data, Int) {
+    private func performPOST(url: URL, body: Data, token: String) async throws -> (Data, Int) {
         var request = URLRequest(url: url)
-        request.httpMethod = "GET"
+        request.httpMethod = "POST"
         request.timeoutInterval = 15
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
         let (data, response) = try await session.data(for: request)
         return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
     }
 
-    private func authorizedGET(urlString: String, accessToken: String, clientID: String) async throws -> Data {
+    private func authorizedPOST(urlString: String, body: Data, accessToken: String, clientID: String) async throws -> Data {
         guard let url = URL(string: urlString) else { throw FitbitError.apiError(0) }
 
-        let (data, status) = try await performGET(url: url, token: accessToken)
+        let (data, status) = try await performPOST(url: url, body: body, token: accessToken)
         if status == 401 {
             let refreshed = try await refreshAccessToken(clientID: clientID)
-            let (retryData, retryStatus) = try await performGET(url: url, token: refreshed)
+            let (retryData, retryStatus) = try await performPOST(url: url, body: body, token: refreshed)
             guard (200..<300).contains(retryStatus) else {
                 throw FitbitError.apiError(retryStatus)
             }
@@ -376,7 +464,7 @@ final class FitbitService: NSObject, FitbitProviding {
         return data
     }
 
-    // MARK: - Pure Parsers (unit-testable)
+    // MARK: - Date Helpers & Google Health v4 Parsers (unit-testable)
 
     static func normalizeDateArgument(_ raw: String) -> String {
         let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -393,6 +481,138 @@ final class FitbitService: NSObject, FitbitProviding {
         return lower
     }
 
+    static func civilDayRange(for normalizedDate: String) -> (start: DateComponents, end: DateComponents, isoStart: String, isoEnd: String) {
+        let cal = Calendar.current
+        let targetDate: Date
+        if normalizedDate == "today" {
+            targetDate = Date()
+        } else {
+            let df = DateFormatter()
+            df.locale = Locale(identifier: "en_US_POSIX")
+            df.dateFormat = "yyyy-MM-dd"
+            targetDate = df.date(from: normalizedDate) ?? Date()
+        }
+        let startOfDay = cal.startOfDay(for: targetDate)
+        let nextDay = cal.date(byAdding: .day, value: 1, to: startOfDay) ?? startOfDay.addingTimeInterval(86400)
+        // For sleep, look back 12h before midnight so overnight sleep starting the previous evening is included.
+        let sleepStart = cal.date(byAdding: .hour, value: -12, to: startOfDay) ?? startOfDay
+
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime]
+
+        return (
+            cal.dateComponents([.year, .month, .day], from: startOfDay),
+            cal.dateComponents([.year, .month, .day], from: nextDay),
+            iso.string(from: sleepStart),
+            iso.string(from: nextDay)
+        )
+    }
+
+    static func parseGoogleHealthV4Summary(
+        date: String,
+        stepsJSON: Data?,
+        distanceJSON: Data?,
+        caloriesJSON: Data?,
+        activeMinutesJSON: Data?,
+        restingHRJSON: Data?,
+        sleepJSON: Data?
+    ) -> FitbitHealthSummary {
+        var steps: Int?
+        var distanceKm: Double?
+        var calories: Int?
+        var activeMinutes: Int?
+        var restingHR: Int?
+        var sleepTotal: Int?
+        var sleepDeep: Int?
+        var sleepLight: Int?
+        var sleepRem: Int?
+
+        if let point = firstDailyRollupPoint(from: stepsJSON),
+           let stepsObj = point["steps"] as? [String: Any] {
+            steps = parseFlexibleInt(stepsObj["countSum"] ?? stepsObj["count"])
+        }
+
+        if let point = firstDailyRollupPoint(from: distanceJSON),
+           let distObj = point["distance"] as? [String: Any] {
+            if let meters = parseFlexibleDouble(distObj["metersSum"] ?? distObj["distanceMeters"]) {
+                distanceKm = meters / 1000.0
+            } else if let mm = parseFlexibleDouble(distObj["millimetersSum"]) {
+                distanceKm = mm / 1_000_000.0
+            }
+        }
+
+        if let point = firstDailyRollupPoint(from: caloriesJSON),
+           let calObj = (point["totalCalories"] ?? point["calories"]) as? [String: Any],
+           let kcal = parseFlexibleDouble(calObj["energyKilocalories"] ?? calObj["kilocaloriesSum"] ?? calObj["energyInKilocalories"]) {
+            calories = Int(round(kcal))
+        }
+
+        if let point = firstDailyRollupPoint(from: activeMinutesJSON),
+           let actObj = (point["activeMinutes"] ?? point["activeZoneMinutes"]) as? [String: Any] {
+            activeMinutes = parseFlexibleInt(actObj["minutesSum"] ?? actObj["activeMinutes"] ?? actObj["totalMinutes"])
+        }
+
+        if let point = firstDailyRollupPoint(from: restingHRJSON),
+           let hrObj = (point["dailyRestingHeartRate"] ?? point["restingHeartRate"]) as? [String: Any],
+           let bpm = parseFlexibleDouble(hrObj["beatsPerMinute"]) {
+            restingHR = Int(round(bpm))
+        }
+
+        if let sleepJSON,
+           let root = try? JSONSerialization.jsonObject(with: sleepJSON) as? [String: Any] {
+            let points = (root["reconciledDataPoints"] as? [[String: Any]])
+                ?? (root["dataPoints"] as? [[String: Any]])
+                ?? (root["sleepDataPoints"] as? [[String: Any]])
+                ?? []
+
+            var totalMin = 0
+            var deepMin = 0
+            var lightMin = 0
+            var remMin = 0
+
+            for pt in points {
+                let sleepObj = (pt["sleep"] as? [String: Any]) ?? pt
+                if let summary = sleepObj["summary"] as? [String: Any],
+                   let mins = parseFlexibleInt(summary["minutesAsleep"] ?? summary["totalMinutesAsleep"]) {
+                    totalMin += mins
+                } else if let dur = sleepObj["durationSeconds"] {
+                    totalMin += (parseFlexibleInt(dur) ?? 0) / 60
+                }
+                if let stages = sleepObj["stages"] as? [[String: Any]] {
+                    for stage in stages {
+                        let type = (stage["type"] as? String ?? "").uppercased()
+                        let secs = parseFlexibleInt(stage["durationSeconds"]) ?? ((parseFlexibleInt(stage["minutes"]) ?? 0) * 60)
+                        let mins = secs / 60
+                        if type.contains("DEEP") { deepMin += mins }
+                        else if type.contains("LIGHT") { lightMin += mins }
+                        else if type.contains("REM") { remMin += mins }
+                    }
+                }
+            }
+            if totalMin == 0 && (deepMin + lightMin + remMin) > 0 {
+                totalMin = deepMin + lightMin + remMin
+            }
+            if totalMin > 0 { sleepTotal = totalMin }
+            if deepMin > 0 { sleepDeep = deepMin }
+            if lightMin > 0 { sleepLight = lightMin }
+            if remMin > 0 { sleepRem = remMin }
+        }
+
+        return FitbitHealthSummary(
+            date: date,
+            steps: steps,
+            distanceKm: distanceKm,
+            caloriesBurned: calories,
+            activeMinutes: activeMinutes,
+            restingHeartRate: restingHR,
+            sleepTotalMinutes: sleepTotal,
+            sleepDeepMinutes: sleepDeep,
+            sleepLightMinutes: sleepLight,
+            sleepRemMinutes: sleepRem
+        )
+    }
+
+    /// Legacy Fitbit JSON parser retained for backward-compatible tests.
     static func parseHealthSummary(
         date: String,
         activityJSON: Data?,
@@ -410,8 +630,8 @@ final class FitbitService: NSObject, FitbitProviding {
         var sleepRem: Int?
 
         if let activityJSON,
-           let obj = try? JSONSerialization.jsonObject(with: activityJSON) as? [String: Any],
-           let summary = obj["summary"] as? [String: Any] {
+           let root = try? JSONSerialization.jsonObject(with: activityJSON) as? [String: Any],
+           let summary = root["summary"] as? [String: Any] {
             steps = summary["steps"] as? Int
             calories = summary["caloriesOut"] as? Int
             let fairly = summary["fairlyActiveMinutes"] as? Int ?? 0
@@ -420,23 +640,23 @@ final class FitbitService: NSObject, FitbitProviding {
                 activeMinutes = fairly + very
             }
             if let distances = summary["distances"] as? [[String: Any]],
-               let totalEntry = distances.first(where: { ($0["activity"] as? String) == "total" }),
-               let dist = totalEntry["distance"] as? Double {
+               let totalDist = distances.first(where: { ($0["activity"] as? String) == "total" }),
+               let dist = totalDist["distance"] as? Double {
                 distanceKm = dist
             }
         }
 
         if let heartJSON,
-           let obj = try? JSONSerialization.jsonObject(with: heartJSON) as? [String: Any],
-           let list = obj["activities-heart"] as? [[String: Any]],
+           let root = try? JSONSerialization.jsonObject(with: heartJSON) as? [String: Any],
+           let list = root["activities-heart"] as? [[String: Any]],
            let first = list.first,
            let value = first["value"] as? [String: Any] {
             restingHR = value["restingHeartRate"] as? Int
         }
 
         if let sleepJSON,
-           let obj = try? JSONSerialization.jsonObject(with: sleepJSON) as? [String: Any],
-           let summary = obj["summary"] as? [String: Any] {
+           let root = try? JSONSerialization.jsonObject(with: sleepJSON) as? [String: Any],
+           let summary = root["summary"] as? [String: Any] {
             sleepTotal = summary["totalMinutesAsleep"] as? Int
             if let stages = summary["stages"] as? [String: Any] {
                 sleepDeep = stages["deep"] as? Int
@@ -458,15 +678,43 @@ final class FitbitService: NSObject, FitbitProviding {
             sleepRemMinutes: sleepRem
         )
     }
+
+    private static func firstDailyRollupPoint(from data: Data?) -> [String: Any]? {
+        guard let data,
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let list = root["dailyRollupDataPoints"] as? [[String: Any]] else {
+            return nil
+        }
+        return list.first
+    }
+
+    private static func parseFlexibleInt(_ raw: Any?) -> Int? {
+        if let intVal = raw as? Int { return intVal }
+        if let dblVal = raw as? Double { return Int(round(dblVal)) }
+        if let str = raw as? String {
+            if let intVal = Int(str) { return intVal }
+            if let dblVal = Double(str) { return Int(round(dblVal)) }
+        }
+        return nil
+    }
+
+    private static func parseFlexibleDouble(_ raw: Any?) -> Double? {
+        if let dblVal = raw as? Double { return dblVal }
+        if let intVal = raw as? Int { return Double(intVal) }
+        if let str = raw as? String { return Double(str) }
+        return nil
+    }
 }
 
 extension FitbitService: ASWebAuthenticationPresentationContextProviding {
-    nonisolated func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
-        MainActor.assumeIsolated {
-            UIApplication.shared.connectedScenes
-                .compactMap { $0 as? UIWindowScene }
-                .flatMap(\.windows)
-                .first(where: \.isKeyWindow) ?? ASPresentationAnchor()
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        if let keyWindow = scenes.flatMap(\.windows).first(where: \.isKeyWindow) {
+            return keyWindow
         }
+        if let firstScene = scenes.first {
+            return ASPresentationAnchor(windowScene: firstScene)
+        }
+        return ASPresentationAnchor()
     }
 }

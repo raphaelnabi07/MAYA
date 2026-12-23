@@ -364,7 +364,7 @@ struct SettingsView: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text("Google Fitbit (Santé & Sommeil)")
+                    Text("Google Health / Fitbit (Google Cloud OAuth)")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                     Spacer()
@@ -373,19 +373,19 @@ struct SettingsView: View {
                         .foregroundStyle(isFitbitConnected ? Color.mayaCyan : .secondary)
                 }
 
-                TextField("Client ID Fitbit (6 car. sur dev.fitbit.com)", text: $settings.fitbitClientID)
+                TextField("ID client OAuth iOS (…apps.googleusercontent.com)", text: $settings.fitbitClientID)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .font(.callout.monospaced())
 
                 HStack {
-                    SecureField("Client Secret Fitbit (requis si app Personal)", text: $fitbitSecretInput)
+                    SecureField("Client Secret (vide si ID client iOS)", text: $fitbitSecretInput)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .font(.callout.monospaced())
 
                     Button("Sauver") {
-                        saveKey(fitbitSecretInput, for: .fitbitClientSecret, label: "Client Secret Fitbit")
+                        saveKey(fitbitSecretInput, for: .fitbitClientSecret, label: "Client Secret Google OAuth")
                     }
                     .buttonStyle(.bordered)
                     .tint(Color.mayaAccent)
@@ -393,13 +393,13 @@ struct SettingsView: View {
                 }
 
                 HStack(spacing: 8) {
-                    Text("Callback : maya://fitbit-auth")
+                    Text("Bundle ID : com.maya.assistant")
                         .font(.caption2.monospaced())
                         .foregroundStyle(.secondary)
                     Spacer()
                     Button {
-                        UIPasteboard.general.string = FitbitService.redirectURI
-                        fitbitStatusMessage = "URL maya://fitbit-auth copiée."
+                        UIPasteboard.general.string = "com.maya.assistant"
+                        fitbitStatusMessage = "Bundle ID com.maya.assistant copié."
                     } label: {
                         Label("Copier", systemImage: "doc.on.doc")
                             .font(.caption2)
@@ -410,7 +410,7 @@ struct SettingsView: View {
 
                 HStack(spacing: 12) {
                     if isFitbitConnected {
-                        Button("Tester Fitbit") {
+                        Button("Tester Google Health") {
                             Task { await testFitbitConnection() }
                         }
                         .buttonStyle(.borderedProminent)
@@ -421,7 +421,7 @@ struct SettingsView: View {
                         Button("Déconnecter", role: .destructive) {
                             controller.fitbitService.disconnect()
                             isFitbitConnected = false
-                            fitbitStatusMessage = "Compte Fitbit déconnecté."
+                            fitbitStatusMessage = "Compte Google Health déconnecté."
                         }
                         .controlSize(.small)
                     } else {
@@ -430,7 +430,7 @@ struct SettingsView: View {
                         } label: {
                             HStack(spacing: 6) {
                                 Image(systemName: "heart.text.square.fill")
-                                Text(isConnectingFitbit ? "Connexion…" : "Connecter mon compte Fitbit")
+                                Text(isConnectingFitbit ? "Connexion…" : "Connecter Google Health / Fitbit")
                             }
                         }
                         .buttonStyle(.borderedProminent)
@@ -444,14 +444,14 @@ struct SettingsView: View {
                 if let fitbitStatusMessage {
                     Text(fitbitStatusMessage)
                         .font(.caption)
-                        .foregroundStyle(fitbitStatusMessage.contains("connecté") || fitbitStatusMessage.contains("copiée") || fitbitStatusMessage.hasPrefix("Données") ? Color.mayaAccent : .orange)
+                        .foregroundStyle(fitbitStatusMessage.contains("connecté") || fitbitStatusMessage.contains("copié") || fitbitStatusMessage.hasPrefix("Données") ? Color.mayaAccent : .orange)
                 }
             }
             .padding(.vertical, 2)
         } header: {
-            Text("Pouvoirs, Réveils & Google Fitbit")
+            Text("Pouvoirs, Réveils & Google Health / Fitbit")
         } footer: {
-            Text("Attention : n'utilise pas une clé Google Cloud pour Fitbit. Crée une app gratuite de type Personal sur dev.fitbit.com/apps/new avec Callback URL = maya://fitbit-auth, puis colle le Client ID (6 caractères) et le Client Secret ci-dessus.")
+            Text("Dans Google Cloud Console : 1) Active « Google Health API » dans Bibliothèque. 2) Crée un ID client OAuth 2.0 de type iOS avec Bundle ID = com.maya.assistant et colle-le ci-dessus (aucun secret requis pour iOS). 3) Ajoute ton Gmail dans Écran de consentement OAuth → Utilisateurs tests.")
         }
         .listRowBackground(Color.mayaCard)
     }
