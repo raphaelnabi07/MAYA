@@ -535,8 +535,8 @@ final class MayaToolsExecutor: MayaToolsExecuting {
         }
         try? context.save()
         return count == 1
-            ? "Souvenir définitivement supprimé : « \(firstFact) »."
-            : "\(count) souvenirs définitivement supprimés de la mémoire."
+            ? "Souvenir oublié et supprimé : « \(firstFact) »."
+            : "\(count) souvenirs oubliés et supprimés de la mémoire."
     }
 
     private func deleteConversation(query: String, scope: String) -> String {
