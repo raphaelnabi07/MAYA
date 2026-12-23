@@ -28,6 +28,7 @@ enum AppThemeMode: String, CaseIterable, Identifiable, Codable, Sendable {
 
 enum AssistantPersonalityMode: String, CaseIterable, Identifiable, Codable, Sendable {
     case fast
+    case detailed
     case coach
     case study
     case discreet
@@ -36,7 +37,8 @@ enum AssistantPersonalityMode: String, CaseIterable, Identifiable, Codable, Send
 
     var displayName: String {
         switch self {
-        case .fast: return "Rapide"
+        case .fast: return "Très court"
+        case .detailed: return "Argumenté"
         case .coach: return "Coach"
         case .study: return "Étude"
         case .discreet: return "Discret"
@@ -45,10 +47,31 @@ enum AssistantPersonalityMode: String, CaseIterable, Identifiable, Codable, Send
 
     var shortDescription: String {
         switch self {
-        case .fast: return "1 à 2 phrases directes et efficaces"
-        case .coach: return "Énergique, orienté sport et objectifs"
+        case .fast: return "1 à 2 phrases ultra directes, droit au but"
+        case .detailed: return "Réponses développées, structurées et argumentées"
+        case .coach: return "Dynamique, orienté sport, discipline et objectifs"
         case .study: return "Pédagogue, explications claires étape par étape"
-        case .discreet: return "Ultra-court et volume vocal adouci"
+        case .discreet: return "15 mots max et volume vocal adouci (55 %)"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .fast: return "bolt"
+        case .detailed: return "text.alignleft"
+        case .coach: return "figure.run"
+        case .study: return "book"
+        case .discreet: return "speaker.wave.1"
+        }
+    }
+
+    var badgeColor: Color {
+        switch self {
+        case .fast: return Color(red: 0.06, green: 0.72, blue: 0.51)
+        case .detailed: return Color(red: 0.23, green: 0.51, blue: 0.96)
+        case .coach: return Color(red: 0.96, green: 0.52, blue: 0.14)
+        case .study: return Color(red: 0.66, green: 0.33, blue: 0.97)
+        case .discreet: return Color(red: 0.52, green: 0.58, blue: 0.66)
         }
     }
 }
@@ -70,6 +93,7 @@ enum PhotoSource: String, CaseIterable, Identifiable, Codable, Sendable {
 enum TTSEngine: String, CaseIterable, Identifiable, Codable, Sendable {
     case apple
     case elevenLabs
+    case kokoro
 
     var id: String { rawValue }
 
@@ -77,6 +101,7 @@ enum TTSEngine: String, CaseIterable, Identifiable, Codable, Sendable {
         switch self {
         case .apple: return "Voix Apple (gratuit)"
         case .elevenLabs: return "ElevenLabs (repli auto Apple)"
+        case .kokoro: return "Kokoro local — Siwis (repli auto Apple)"
         }
     }
 }
@@ -122,6 +147,9 @@ final class AppSettings: ObservableObject {
         static let appleVoiceIdentifier = "maya.appleVoiceIdentifier"
         static let elevenLabsVoiceID = "maya.elevenLabsVoiceID"
         static let elevenLabsVoiceName = "maya.elevenLabsVoiceName"
+        static let kokoroBaseURL = "maya.kokoroBaseURL"
+        static let kokoroVoiceID = "maya.kokoroVoiceID"
+        static let kokoroSpeed = "maya.kokoroSpeed"
         static let speechRate = "maya.speechRate"
         static let webSearchEnabled = "maya.webSearchEnabled"
         static let alarmShortcutName = "maya.alarmShortcutName"
@@ -133,8 +161,10 @@ final class AppSettings: ObservableObject {
         static let endOfUtteranceSilence = "maya.endOfUtteranceSilence"
         static let bargeInEnabled = "maya.bargeInEnabled"
         static let streamingVoiceEnabled = "maya.streamingVoiceEnabled"
+        static let translationSourceLanguage = "maya.translationSourceLanguage"
         static let translationTargetLanguage = "maya.translationTargetLanguage"
         static let dailyWaterGoal = "maya.dailyWaterGoal"
+        static let keyboardSilentReplies = "maya.keyboardSilentReplies"
     }
 
     private let defaults: UserDefaults
@@ -173,6 +203,18 @@ final class AppSettings: ObservableObject {
 
     @Published var elevenLabsVoiceName: String {
         didSet { defaults.set(elevenLabsVoiceName, forKey: Keys.elevenLabsVoiceName) }
+    }
+
+    @Published var kokoroBaseURL: String {
+        didSet { defaults.set(kokoroBaseURL, forKey: Keys.kokoroBaseURL) }
+    }
+
+    @Published var kokoroVoiceID: String {
+        didSet { defaults.set(kokoroVoiceID, forKey: Keys.kokoroVoiceID) }
+    }
+
+    @Published var kokoroSpeed: Float {
+        didSet { defaults.set(kokoroSpeed, forKey: Keys.kokoroSpeed) }
     }
 
     @Published var speechRate: Float {
@@ -219,12 +261,20 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(streamingVoiceEnabled, forKey: Keys.streamingVoiceEnabled) }
     }
 
+    @Published var translationSourceLanguage: String {
+        didSet { defaults.set(translationSourceLanguage, forKey: Keys.translationSourceLanguage) }
+    }
+
     @Published var translationTargetLanguage: String {
         didSet { defaults.set(translationTargetLanguage, forKey: Keys.translationTargetLanguage) }
     }
 
     @Published var dailyWaterGoal: Int {
         didSet { defaults.set(dailyWaterGoal, forKey: Keys.dailyWaterGoal) }
+    }
+
+    @Published var keyboardSilentReplies: Bool {
+        didSet { defaults.set(keyboardSilentReplies, forKey: Keys.keyboardSilentReplies) }
     }
 
     init(defaults: UserDefaults = .standard) {
@@ -242,6 +292,11 @@ final class AppSettings: ObservableObject {
         self.appleVoiceIdentifier = defaults.string(forKey: Keys.appleVoiceIdentifier) ?? ""
         self.elevenLabsVoiceID = defaults.string(forKey: Keys.elevenLabsVoiceID) ?? ""
         self.elevenLabsVoiceName = defaults.string(forKey: Keys.elevenLabsVoiceName) ?? ""
+        self.kokoroBaseURL = defaults.string(forKey: Keys.kokoroBaseURL) ?? ""
+        let storedKokoroVoice = defaults.string(forKey: Keys.kokoroVoiceID)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.kokoroVoiceID = storedKokoroVoice.isEmpty ? "ff_siwis" : storedKokoroVoice
+        let storedKokoroSpeed = defaults.float(forKey: Keys.kokoroSpeed)
+        self.kokoroSpeed = storedKokoroSpeed >= 0.5 && storedKokoroSpeed <= 2.0 ? storedKokoroSpeed : 1.0
         let storedRate = defaults.float(forKey: Keys.speechRate)
         self.speechRate = storedRate > 0 ? storedRate : 0.52
         if defaults.object(forKey: Keys.webSearchEnabled) == nil {
@@ -271,9 +326,15 @@ final class AppSettings: ObservableObject {
         } else {
             self.streamingVoiceEnabled = defaults.bool(forKey: Keys.streamingVoiceEnabled)
         }
-        self.translationTargetLanguage = defaults.string(forKey: Keys.translationTargetLanguage) ?? "français"
+        self.translationSourceLanguage = defaults.string(forKey: Keys.translationSourceLanguage) ?? SupportedSpokenLanguage.auto.rawValue
+        self.translationTargetLanguage = defaults.string(forKey: Keys.translationTargetLanguage) ?? SupportedSpokenLanguage.french.rawValue
         let storedWaterGoal = defaults.integer(forKey: Keys.dailyWaterGoal)
         self.dailyWaterGoal = storedWaterGoal > 0 ? storedWaterGoal : 8
+        if defaults.object(forKey: Keys.keyboardSilentReplies) == nil {
+            self.keyboardSilentReplies = true
+        } else {
+            self.keyboardSilentReplies = defaults.bool(forKey: Keys.keyboardSilentReplies)
+        }
     }
 
     var greetingPrompt: String {

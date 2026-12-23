@@ -72,8 +72,12 @@ private struct CommandCategory: Identifiable {
                     usage: "Met la conversation en pause et replace Maya en veille silencieuse."
                 ),
                 CommandExample(
-                    phrase: "« Maya » ou « Stop » pendant qu'elle parle",
-                    usage: "Coupe la parole à Maya immédiatement (Barge-in sur lunettes et AirPods)."
+                    phrase: "« Stop » pendant que Maya parle",
+                    usage: "Coupe immédiatement la parole à Maya sur iPhone, AirPods et lunettes (seule la commande « Stop » l'interrompt)."
+                ),
+                CommandExample(
+                    phrase: "Zone de clavier permanente (bibliothèque)",
+                    usage: "Écris directement à Maya en bas de l'écran d'accueil avec réponse silencieuse ou vocale."
                 ),
                 CommandExample(
                     phrase: "« Maya, désactive-toi »",
@@ -106,8 +110,8 @@ private struct CommandCategory: Identifiable {
                     usage: "Donne l'adresse enregistrée et ouvre l'itinéraire piéton dans Apple Plans."
                 ),
                 CommandExample(
-                    phrase: "« Maya, traduis ce que j'entends »",
-                    usage: "Active le traducteur en direct dans l'oreille (vers français, anglais, espagnol…)."
+                    phrase: "« Maya, traduis ce que j'entends » / bouton Traducteur",
+                    usage: "Traducteur haute précision (écoute audio directe EN ↔ FR, espagnol, allemand, italien…)."
                 ),
                 CommandExample(
                     phrase: "« Prends une photo » / « Qu'est-ce qu'il y a devant moi ? »",
@@ -136,8 +140,8 @@ private struct CommandCategory: Identifiable {
                     usage: "Ferme le mode en cours (et génère aussitôt le résumé de la réunion)."
                 ),
                 CommandExample(
-                    phrase: "« Passe en mode Coach / Étude / Discret / Rapide »",
-                    usage: "Adapte le ton, la longueur des réponses et le volume vocal."
+                    phrase: "« Passe en mode Très court / Argumenté / Coach / Étude / Discret »",
+                    usage: "Adapte le style et la longueur des réponses (ou change de mode en 1 clic sur le badge coloré en haut)."
                 )
             ]
         ),
@@ -150,8 +154,12 @@ private struct CommandCategory: Identifiable {
                     usage: "Enregistre un souvenir durable consultable dans Notes → Mémoire."
                 ),
                 CommandExample(
-                    phrase: "« Oublie que… »",
-                    usage: "Supprime un souvenir obsolète de la mémoire de Maya."
+                    phrase: "« Oublie que… » / « Supprime la conversation sur… »",
+                    usage: "Supprime réellement un souvenir ou une discussion de l'historique Maya."
+                ),
+                CommandExample(
+                    phrase: "« Retire un verre d'eau » / « Supprime ma séance de sport »",
+                    usage: "Efface réellement les entrées correspondantes dans Repas & Suivi."
                 ),
                 CommandExample(
                     phrase: "« De quoi on a parlé la semaine dernière sur… ? »",

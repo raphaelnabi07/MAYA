@@ -535,14 +535,21 @@ private final class MockSpeechRecognition: SpeechRecognitionProviding {
     var errorHandler: (@MainActor (UUID, Error) -> Void)?
     var nextAudioSnapshot: CapturedVoiceAudio?
 
+    var lastLocale: Locale?
+    var lastContextualStrings: [String]?
+
     func requestPermissions() async -> Bool { permissionGranted }
 
     func startListening(
+        locale: Locale,
+        contextualStrings: [String]?,
         onTranscript: @escaping @MainActor (UUID, String, Bool) -> Void,
         onError: @escaping @MainActor (UUID, Error) -> Void
     ) throws -> UUID {
         let id = UUID()
         activeSessionID = id
+        lastLocale = locale
+        lastContextualStrings = contextualStrings
         transcriptHandler = onTranscript
         errorHandler = onError
         return id
@@ -569,7 +576,7 @@ private final class MockSpeechSynthesis: SpeechSynthesisProviding {
     var spokenTexts: [String] = []
     var stopCount = 0
 
-    func speak(_ text: String, settings: AppSettings, elevenLabsAPIKey: String?) async {
+    func speak(_ text: String, settings: AppSettings, elevenLabsAPIKey: String?, kokoroAPIKey: String?) async {
         spokenTexts.append(text)
     }
 

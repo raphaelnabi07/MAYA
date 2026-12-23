@@ -12,6 +12,8 @@ struct SettingsView: View {
 
     @State private var vertexKeyInput: String = ""
     @State private var elevenLabsKeyInput: String = ""
+    @State private var kokoroKeyInput: String = ""
+    @State private var fitbitSecretInput: String = ""
     @State private var savedBanner: String?
     @State private var vertexTestResult: String?
     @State private var isTestingVertex = false
@@ -20,6 +22,9 @@ struct SettingsView: View {
     @State private var elevenLabsVoices: [ElevenLabsVoice] = []
     @State private var isLoadingElevenVoices = false
     @State private var elevenVoicesError: String?
+    @State private var kokoroVoices: [String] = []
+    @State private var isLoadingKokoroVoices = false
+    @State private var kokoroVoicesStatus: String?
     @State private var glassesError: String?
     @State private var fitbitStatusMessage: String?
     @State private var isConnectingFitbit = false
@@ -92,10 +97,10 @@ struct SettingsView: View {
         Section {
             Picker("Mode de Maya", selection: $settings.personalityMode) {
                 ForEach(AssistantPersonalityMode.allCases) { mode in
-                    Text(mode.displayName).tag(mode)
+                    Label(mode.displayName, systemImage: mode.systemImage).tag(mode)
                 }
             }
-            .pickerStyle(.segmented)
+            .pickerStyle(.menu)
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
@@ -112,12 +117,15 @@ struct SettingsView: View {
             Toggle("Streaming vocal rapide", isOn: $settings.streamingVoiceEnabled)
                 .tint(Color.mayaAccent)
 
-            Toggle("Couper la parole (Barge-in)", isOn: $settings.bargeInEnabled)
+            Toggle("Interrompre par « Stop »", isOn: $settings.bargeInEnabled)
+                .tint(Color.mayaAccent)
+
+            Toggle("Réponses silencieuses au clavier", isOn: $settings.keyboardSilentReplies)
                 .tint(Color.mayaAccent)
         } header: {
             Text("Comportement & Réactivité")
         } footer: {
-            Text("\(settings.personalityMode.shortDescription). Le Barge-in permet de dire « Maya » ou « Stop » pendant qu'elle parle avec tes lunettes ou AirPods.")
+            Text("\(settings.personalityMode.shortDescription). Quand l'interruption est active, dis simplement « Stop » pendant que Maya parle (iPhone, AirPods ou lunettes) pour la couper immédiatement.")
         }
         .listRowBackground(Color.mayaCard)
     }
@@ -365,10 +373,40 @@ struct SettingsView: View {
                         .foregroundStyle(isFitbitConnected ? Color.mayaCyan : .secondary)
                 }
 
-                TextField("Client ID Fitbit (dev.fitbit.com)", text: $settings.fitbitClientID)
+                TextField("Client ID Fitbit (6 car. sur dev.fitbit.com)", text: $settings.fitbitClientID)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .font(.callout.monospaced())
+
+                HStack {
+                    SecureField("Client Secret Fitbit (requis si app Personal)", text: $fitbitSecretInput)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(.callout.monospaced())
+
+                    Button("Sauver") {
+                        saveKey(fitbitSecretInput, for: .fitbitClientSecret, label: "Client Secret Fitbit")
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(Color.mayaAccent)
+                    .controlSize(.small)
+                }
+
+                HStack(spacing: 8) {
+                    Text("Callback : maya://fitbit-auth")
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button {
+                        UIPasteboard.general.string = FitbitService.redirectURI
+                        fitbitStatusMessage = "URL maya://fitbit-auth copiée."
+                    } label: {
+                        Label("Copier", systemImage: "doc.on.doc")
+                            .font(.caption2)
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(Color.mayaAccent)
+                }
 
                 HStack(spacing: 12) {
                     if isFitbitConnected {
@@ -406,14 +444,14 @@ struct SettingsView: View {
                 if let fitbitStatusMessage {
                     Text(fitbitStatusMessage)
                         .font(.caption)
-                        .foregroundStyle(Color.mayaCyan)
+                        .foregroundStyle(fitbitStatusMessage.contains("connecté") || fitbitStatusMessage.contains("copiée") || fitbitStatusMessage.hasPrefix("Données") ? Color.mayaAccent : .orange)
                 }
             }
             .padding(.vertical, 2)
         } header: {
             Text("Pouvoirs, Réveils & Google Fitbit")
         } footer: {
-            Text("URL de redirection Fitbit : maya://fitbit-auth (application personnelle gratuite sur dev.fitbit.com). Calendrier, Rappels, GPS, Notes, Minuteurs, Contacts et Plans sont activés nativement.")
+            Text("Attention : n'utilise pas une clé Google Cloud pour Fitbit. Crée une app gratuite de type Personal sur dev.fitbit.com/apps/new avec Callback URL = maya://fitbit-auth, puis colle le Client ID (6 caractères) et le Client Secret ci-dessus.")
         }
         .listRowBackground(Color.mayaCard)
     }
@@ -537,6 +575,75 @@ struct SettingsView: View {
                 }
             }
 
+            if settings.ttsEngine == .kokoro {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("URL du serveur Kokoro (PC local / Tailscale)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    TextField("http://100.xx.xx.xx:8880", text: $settings.kokoroBaseURL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                        .font(.callout.monospaced())
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Voix Kokoro (défaut : ff_siwis)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    TextField("ff_siwis", text: $settings.kokoroVoiceID)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(.callout.monospaced())
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("Vitesse Kokoro")
+                        Spacer()
+                        Text(String(format: "%.2fx", settings.kokoroSpeed))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    Slider(value: $settings.kokoroSpeed, in: 0.70...1.50, step: 0.05)
+                        .tint(Color.mayaAccent)
+                }
+
+                keyRow(
+                    title: "Token Kokoro (optionnel si tunnel public)",
+                    placeholder: "Laisser vide en Wi-Fi / Tailscale",
+                    text: $kokoroKeyInput,
+                    keychainKey: .kokoroAPIKey
+                )
+
+                Button {
+                    Task { await fetchKokoroVoices() }
+                } label: {
+                    HStack {
+                        Label("Charger les voix du serveur Kokoro", systemImage: "arrow.clockwise")
+                        Spacer()
+                        if isLoadingKokoroVoices {
+                            ProgressView().tint(Color.mayaAccent)
+                        }
+                    }
+                }
+                .foregroundStyle(Color.mayaAccent)
+
+                if !kokoroVoices.isEmpty {
+                    Picker("Voix détectées sur Kokoro", selection: $settings.kokoroVoiceID) {
+                        ForEach(kokoroVoices, id: \.self) { voice in
+                            Text(voice).tag(voice)
+                        }
+                    }
+                }
+
+                if let kokoroVoicesStatus {
+                    Text(kokoroVoicesStatus)
+                        .font(.caption)
+                        .foregroundStyle(kokoroVoicesStatus.hasPrefix("OK") ? Color.mayaAccent : .orange)
+                }
+            }
+
             Toggle("Sons de retour (TUM & recherche)", isOn: $settings.soundCuesEnabled)
                 .tint(Color.mayaCyan)
 
@@ -556,7 +663,7 @@ struct SettingsView: View {
         } header: {
             Text("Voix")
         } footer: {
-            Text("Les voix Apple françaises sont triées par qualité (Premium > Améliorée > Standard). Dès que tes crédits ElevenLabs sont épuisés, Maya bascule instantanément sur ta voix Apple gratuite.")
+            Text("Apple (gratuit intégré), ElevenLabs ou Kokoro local sur ton PC (voix Siwis : ff_siwis, via Wi-Fi ou Tailscale 4G/5G). Si ElevenLabs n'a plus de crédits ou si ton PC Kokoro est éteint, Maya bascule automatiquement sur ta voix Apple.")
         }
         .listRowBackground(Color.mayaCard)
     }
@@ -636,6 +743,8 @@ struct SettingsView: View {
     private func loadInitialState() {
         vertexKeyInput = controller.keychain.load(.vertexAPIKey) ?? ""
         elevenLabsKeyInput = controller.keychain.load(.elevenLabsAPIKey) ?? ""
+        kokoroKeyInput = controller.keychain.load(.kokoroAPIKey) ?? ""
+        fitbitSecretInput = controller.keychain.load(.fitbitClientSecret) ?? ""
         appleVoices = SpeechSynthesisService.availableFrenchAppleVoices()
         isFitbitConnected = controller.fitbitService.isConnected
     }
@@ -684,8 +793,15 @@ struct SettingsView: View {
     private func connectFitbit() async {
         isConnectingFitbit = true
         fitbitStatusMessage = nil
+        let secretTrimmed = fitbitSecretInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !secretTrimmed.isEmpty {
+            try? controller.keychain.save(secretTrimmed, for: .fitbitClientSecret)
+        }
         do {
-            try await controller.fitbitService.connect(clientID: settings.fitbitClientID)
+            try await controller.fitbitService.connect(
+                clientID: settings.fitbitClientID,
+                clientSecret: secretTrimmed.isEmpty ? controller.keychain.load(.fitbitClientSecret) : secretTrimmed
+            )
             isFitbitConnected = controller.fitbitService.isConnected
             fitbitStatusMessage = "Compte Google Fitbit connecté !"
         } catch {
@@ -740,5 +856,33 @@ struct SettingsView: View {
             elevenVoicesError = error.localizedDescription
         }
         isLoadingElevenVoices = false
+    }
+
+    private func fetchKokoroVoices() async {
+        let baseURL = settings.kokoroBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !baseURL.isEmpty else {
+            kokoroVoicesStatus = "Saisis d'abord l'URL de ton serveur Kokoro (ex. http://100.xx.xx.xx:8880)."
+            return
+        }
+        isLoadingKokoroVoices = true
+        kokoroVoicesStatus = nil
+        let token = kokoroKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !token.isEmpty {
+            try? controller.keychain.save(token, for: .kokoroAPIKey)
+        }
+        do {
+            let voices = try await controller.speechSynthesis.fetchKokoroVoices(
+                baseURL: baseURL,
+                apiKey: token.isEmpty ? controller.keychain.load(.kokoroAPIKey) : token
+            )
+            kokoroVoices = voices
+            if voices.contains("ff_siwis") && settings.kokoroVoiceID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                settings.kokoroVoiceID = "ff_siwis"
+            }
+            kokoroVoicesStatus = "OK — \(voices.count) voix détectée(s) sur ton serveur Kokoro."
+        } catch {
+            kokoroVoicesStatus = error.localizedDescription
+        }
+        isLoadingKokoroVoices = false
     }
 }

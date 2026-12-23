@@ -9,7 +9,7 @@ enum UserIntent: Equatable, Sendable {
     case shutdownApp
     case closeConversation
     case stopSpecialMode
-    case startLiveTranslation(targetLanguage: String)
+    case startLiveTranslation(sourceLanguage: SupportedSpokenLanguage, targetLanguage: SupportedSpokenLanguage)
     case startMeetingRecording(title: String)
     case switchPersonalityMode(mode: AssistantPersonalityMode)
     case morningBriefing
@@ -204,8 +204,8 @@ enum IntentClassifier {
             return .switchPersonalityMode(mode: mode)
         }
 
-        if let targetLang = detectLiveTranslationStart(normalized) {
-            return .startLiveTranslation(targetLanguage: targetLang)
+        if let pair = detectLiveTranslationStart(normalized) {
+            return .startLiveTranslation(sourceLanguage: pair.source, targetLanguage: pair.target)
         }
 
         if isMeetingRecordingStart(normalized) {
@@ -249,6 +249,15 @@ enum IntentClassifier {
         }
 
         return .textQuestion(prompt: trimmed)
+    }
+
+    /// Strictly checks for the "stop" barge-in command while Maya is speaking.
+    /// Deliberately excludes "Maya" and other filler words so ONLY "stop" interrupts playback.
+    static func isStopBargeInPhrase(_ text: String) -> Bool {
+        let normalized = normalizeForMatching(text)
+        guard !normalized.isEmpty else { return false }
+        let tokens = normalized.split(separator: " ").map(String.init)
+        return tokens.contains("stop") || tokens.contains("stope") || tokens.contains("top") && normalized == "stop"
     }
 
     static func isStopPhrase(_ text: String) -> Bool {
@@ -351,31 +360,36 @@ enum IntentClassifier {
     }
 
     private static func detectPersonalitySwitch(_ normalized: String) -> AssistantPersonalityMode? {
+        if normalized.contains("mode argumente") || normalized.contains("mode detaille") ||
+           normalized.contains("reponses argumentees") || normalized.contains("reponses detaillees") ||
+           normalized.contains("reponses longues") {
+            return .detailed
+        }
+        if normalized.contains("mode tres court") || normalized.contains("reponses tres courtes") ||
+           normalized.contains("reponses courtes") || normalized.contains("mode rapide") ||
+           normalized.contains("mode normal") {
+            return .fast
+        }
         guard normalized.contains("mode") else { return nil }
         if normalized.contains("mode coach") { return .coach }
         if normalized.contains("mode etude") || normalized.contains("mode revision") { return .study }
         if normalized.contains("mode discret") || normalized.contains("mode chuchote") { return .discreet }
-        if normalized.contains("mode rapide") || normalized.contains("mode normal") { return .fast }
         return nil
     }
 
-    private static func detectLiveTranslationStart(_ normalized: String) -> String? {
+    private static func detectLiveTranslationStart(_ normalized: String) -> (source: SupportedSpokenLanguage, target: SupportedSpokenLanguage)? {
         let triggers = [
             "traduis ce que j entends",
             "traduire ce que j entends",
             "mode traducteur",
             "mode traduction",
             "traduction en direct",
-            "traducteur en direct"
+            "traducteur en direct",
+            "traduis de l ",
+            "traduis du "
         ]
         guard triggers.contains(where: { normalized.contains($0) }) else { return nil }
-        if normalized.contains("en anglais") { return "anglais" }
-        if normalized.contains("en espagnol") { return "espagnol" }
-        if normalized.contains("en italien") { return "italien" }
-        if normalized.contains("en allemand") { return "allemand" }
-        if normalized.contains("en japonais") { return "japonais" }
-        if normalized.contains("en arabe") { return "arabe" }
-        return "français"
+        return LanguageDetector.parseLanguagePair(from: normalized)
     }
 
     private static func isMeetingRecordingStart(_ normalized: String) -> Bool {

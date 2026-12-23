@@ -23,6 +23,8 @@ struct MealsAndHealthView: View {
     @State private var analysisError: String?
     @State private var zoomImage: ZoomableMealImage?
     @State private var showingManualMeal = false
+    @State private var editingMeal: MealEntry?
+    @State private var editingHabit: HabitEntry?
     @State private var manualName = ""
     @State private var manualKcal = ""
     @State private var manualProtein = ""
@@ -100,6 +102,14 @@ struct MealsAndHealthView: View {
             .sheet(isPresented: $showingManualMeal) {
                 manualMealSheet
             }
+            .sheet(item: $editingMeal) { meal in
+                MealEditSheet(meal: meal)
+                    .preferredColorScheme(controller.settings.themeMode.colorScheme)
+            }
+            .sheet(item: $editingHabit) { habit in
+                HabitEditSheet(habit: habit)
+                    .preferredColorScheme(controller.settings.themeMode.colorScheme)
+            }
         }
     }
 
@@ -153,6 +163,10 @@ struct MealsAndHealthView: View {
                                 onTapPhoto: { img in zoomImage = ZoomableMealImage(image: img) },
                                 onCopyGoogleHealth: { copyMealToClipboard(meal) }
                             )
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                editingMeal = meal
+                            }
                             .listRowBackground(Color.mayaCard)
                             .listRowSeparatorTint(Color.mayaCardBorder)
                         }
@@ -250,17 +264,27 @@ struct MealsAndHealthView: View {
                     ProgressView(value: progress)
                         .tint(Color.mayaAccent)
 
-                    HStack(spacing: 10) {
+                    HStack(spacing: 8) {
                         Button {
                             quickLogHabit(type: "eau", quantity: 1, unit: "verre")
                         } label: {
-                            Label("+1 verre d'eau", systemImage: "plus")
+                            Label("+1 eau", systemImage: "plus")
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(Color.mayaAccent)
                         .foregroundStyle(.white)
                         .controlSize(.small)
+
+                        Button {
+                            removeOneWaterGlass()
+                        } label: {
+                            Label("-1 eau", systemImage: "minus")
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(.secondary)
+                        .controlSize(.small)
+                        .disabled(waterToday < 1)
 
                         Button {
                             quickLogHabit(type: "sport", quantity: 1, unit: "séance")
@@ -288,28 +312,37 @@ struct MealsAndHealthView: View {
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(habits.prefix(30)) { item in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(item.habitType.capitalized)
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(.primary)
-                                if !item.note.isEmpty {
-                                    Text(item.note)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
+                        Button {
+                            editingHabit = item
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.habitType.capitalized)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(.primary)
+                                    if !item.note.isEmpty {
+                                        Text(item.note)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
                                 }
-                            }
-                            Spacer()
-                            VStack(alignment: .trailing, spacing: 2) {
-                                Text("\(Int(round(item.quantity))) \(item.unit)")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(Color.mayaAccent)
-                                Text(item.createdAt, format: .dateTime.day().month(.abbreviated).hour().minute())
+                                Spacer()
+                                VStack(alignment: .trailing, spacing: 2) {
+                                    Text("\(Int(round(item.quantity))) \(item.unit)")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(Color.mayaAccent)
+                                    Text(item.createdAt, format: .dateTime.day().month(.abbreviated).hour().minute())
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .monospacedDigit()
+                                }
+                                Image(systemName: "pencil")
                                     .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                                    .monospacedDigit()
+                                    .foregroundStyle(.tertiary)
+                                    .padding(.leading, 4)
                             }
                         }
+                        .buttonStyle(.plain)
                         .listRowBackground(Color.mayaCard)
                     }
                     .onDelete(perform: deleteHabits)
@@ -553,6 +586,20 @@ struct MealsAndHealthView: View {
         }
         try? modelContext.save()
     }
+
+    private func removeOneWaterGlass() {
+        let start = Calendar.current.startOfDay(for: Date())
+        guard let latestWater = habits.first(where: {
+            $0.createdAt >= start && ($0.habitType.lowercased().contains("eau") || $0.habitType.lowercased().contains("hydrat"))
+        }) else { return }
+
+        if latestWater.quantity <= 1.001 {
+            modelContext.delete(latestWater)
+        } else {
+            latestWater.quantity -= 1.0
+        }
+        try? modelContext.save()
+    }
 }
 
 private struct ZoomableMealImage: Identifiable {
@@ -639,5 +686,153 @@ private struct MealRowCard: View {
             .controlSize(.small)
         }
         .padding(.vertical, 4)
+    }
+}
+
+private struct MealEditSheet: View {
+    @Environment(\.modelContext) private var modelContext
+    @Environment(\.dismiss) private var dismiss
+
+    let meal: MealEntry
+
+    @State private var name: String = ""
+    @State private var mealType: String = ""
+    @State private var calories: String = ""
+    @State private var protein: String = ""
+    @State private var carbs: String = ""
+    @State private var fat: String = ""
+    @State private var ingredients: String = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Repas") {
+                    TextField("Nom du plat", text: $name)
+                    TextField("Type (Déjeuner, Dîner…)", text: $mealType)
+                    TextField("Ingrédients", text: $ingredients)
+                }
+                .listRowBackground(Color.mayaCard)
+
+                Section("Nutrition") {
+                    TextField("Calories (kcal)", text: $calories).keyboardType(.numberPad)
+                    TextField("Protéines (g)", text: $protein).keyboardType(.numberPad)
+                    TextField("Glucides (g)", text: $carbs).keyboardType(.numberPad)
+                    TextField("Lipides (g)", text: $fat).keyboardType(.numberPad)
+                }
+                .listRowBackground(Color.mayaCard)
+
+                Section {
+                    Button("Supprimer ce repas", role: .destructive) {
+                        modelContext.delete(meal)
+                        try? modelContext.save()
+                        dismiss()
+                    }
+                }
+                .listRowBackground(Color.mayaCard)
+            }
+            .scrollContentBackground(.hidden)
+            .background(Color.mayaBackground)
+            .navigationTitle("Modifier le repas")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Annuler") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Enregistrer") {
+                        let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !cleanName.isEmpty else { return }
+                        meal.name = cleanName
+                        let cleanType = mealType.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !cleanType.isEmpty { meal.mealType = cleanType }
+                        meal.calories = Int(calories) ?? meal.calories
+                        meal.proteinGrams = Int(protein) ?? meal.proteinGrams
+                        meal.carbsGrams = Int(carbs) ?? meal.carbsGrams
+                        meal.fatGrams = Int(fat) ?? meal.fatGrams
+                        meal.ingredientsSummary = ingredients.trimmingCharacters(in: .whitespacesAndNewlines)
+                        try? modelContext.save()
+                        dismiss()
+                    }
+                    .foregroundStyle(Color.mayaAccent)
+                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .onAppear {
+                name = meal.name
+                mealType = meal.mealType
+                calories = "\(meal.calories)"
+                protein = "\(meal.proteinGrams)"
+                carbs = "\(meal.carbsGrams)"
+                fat = "\(meal.fatGrams)"
+                ingredients = meal.ingredientsSummary
+            }
+        }
+    }
+}
+
+private struct HabitEditSheet: View {
+    @Environment(\.modelContext) private var modelContext
+    @Environment(\.dismiss) private var dismiss
+
+    let habit: HabitEntry
+
+    @State private var habitType: String = ""
+    @State private var quantityText: String = ""
+    @State private var unit: String = ""
+    @State private var note: String = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Entrée de suivi") {
+                    TextField("Type (ex. eau, sport)", text: $habitType)
+                    TextField("Quantité", text: $quantityText).keyboardType(.decimalPad)
+                    TextField("Unité (ex. verre, séance)", text: $unit)
+                    TextField("Note (optionnelle)", text: $note)
+                }
+                .listRowBackground(Color.mayaCard)
+
+                Section {
+                    Button("Supprimer cette entrée", role: .destructive) {
+                        modelContext.delete(habit)
+                        try? modelContext.save()
+                        dismiss()
+                    }
+                }
+                .listRowBackground(Color.mayaCard)
+            }
+            .scrollContentBackground(.hidden)
+            .background(Color.mayaBackground)
+            .navigationTitle("Modifier le suivi")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Annuler") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Enregistrer") {
+                        let cleanType = habitType.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !cleanType.isEmpty else { return }
+                        habit.habitType = cleanType.lowercased()
+                        if let parsed = Double(quantityText.replacingOccurrences(of: ",", with: ".")), parsed > 0 {
+                            habit.quantity = parsed
+                        }
+                        let cleanUnit = unit.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !cleanUnit.isEmpty { habit.unit = cleanUnit }
+                        habit.note = note.trimmingCharacters(in: .whitespacesAndNewlines)
+                        try? modelContext.save()
+                        dismiss()
+                    }
+                    .foregroundStyle(Color.mayaAccent)
+                    .disabled(habitType.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .onAppear {
+                habitType = habit.habitType
+                quantityText = "\(Int(round(habit.quantity)))"
+                unit = habit.unit
+                note = habit.note
+            }
+        }
     }
 }

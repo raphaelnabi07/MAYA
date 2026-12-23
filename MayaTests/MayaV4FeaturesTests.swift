@@ -83,8 +83,9 @@ final class MayaV4FeaturesTests: XCTestCase {
         XCTAssertEqual(IntentClassifier.classify("Passe en mode discret"), .switchPersonalityMode(mode: .discreet))
         XCTAssertEqual(IntentClassifier.classify("Mode rapide"), .switchPersonalityMode(mode: .fast))
 
-        XCTAssertEqual(IntentClassifier.classify("Traduis ce que j'entends en français"), .startLiveTranslation(targetLanguage: "français"))
-        XCTAssertEqual(IntentClassifier.classify("Mode traducteur en anglais"), .startLiveTranslation(targetLanguage: "anglais"))
+        XCTAssertEqual(IntentClassifier.classify("Traduis ce que j'entends en français"), .startLiveTranslation(sourceLanguage: .auto, targetLanguage: .french))
+        XCTAssertEqual(IntentClassifier.classify("Mode traducteur en anglais"), .startLiveTranslation(sourceLanguage: .auto, targetLanguage: .english))
+        XCTAssertEqual(IntentClassifier.classify("Mode argumenté"), .switchPersonalityMode(mode: .detailed))
         XCTAssertEqual(IntentClassifier.classify("Quitte le mode traducteur"), .stopSpecialMode)
         XCTAssertEqual(IntentClassifier.classify("Termine la réunion"), .stopSpecialMode)
 
@@ -323,7 +324,7 @@ private final class V4MockCalendar: CalendarRemindersProviding {
 @MainActor
 private final class V4MockFitbit: FitbitProviding {
     var isConnected = false
-    func connect(clientID: String) async throws {}
+    func connect(clientID: String, clientSecret: String?) async throws {}
     func disconnect() {}
     func fetchHealthSummary(date: String, clientID: String) async throws -> FitbitHealthSummary {
         FitbitHealthSummary(date: date, steps: 0, distanceKm: 0, caloriesBurned: 0, activeMinutes: 0, restingHeartRate: nil, sleepTotalMinutes: nil, sleepDeepMinutes: nil, sleepLightMinutes: nil, sleepRemMinutes: nil)

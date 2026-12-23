@@ -12,6 +12,7 @@ struct VoiceProfilesView: View {
 
     @State private var showingAddSheet = false
     @State private var reinforcingProfile: VoiceProfile?
+    @State private var editingProfile: VoiceProfile?
     @State private var statusMessage: String?
     @State private var errorMessage: String?
 
@@ -102,11 +103,17 @@ struct VoiceProfilesView: View {
                 }
                 .preferredColorScheme(controller.settings.themeMode.colorScheme)
             }
+            .sheet(item: $editingProfile) { profile in
+                VoiceProfileEditSheet(profile: profile) { message in
+                    statusMessage = message
+                }
+                .preferredColorScheme(controller.settings.themeMode.colorScheme)
+            }
         }
     }
 
     private func voiceProfileRow(_ profile: VoiceProfile) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             Image(systemName: "person.wave.2")
                 .font(.body)
                 .foregroundStyle(Color.mayaAccent)
@@ -133,6 +140,18 @@ struct VoiceProfilesView: View {
             }
 
             Spacer()
+
+            Button {
+                statusMessage = nil
+                errorMessage = nil
+                editingProfile = profile
+            } label: {
+                Image(systemName: "pencil")
+            }
+            .buttonStyle(.bordered)
+            .tint(.secondary)
+            .controlSize(.small)
+            .accessibilityLabel("Modifier \(profile.name)")
 
             Button("Renforcer") {
                 statusMessage = nil
@@ -174,7 +193,6 @@ private struct VoiceEnrollmentSheet: View {
                     TextField("Prénom (ex. Raphaël, Sarah)", text: $name)
                         .textInputAutocapitalization(.words)
                         .autocorrectionDisabled()
-                        .disabled(existingProfile != nil)
 
                     TextField("Lien / rôle (optionnel, ex. Propriétaire, Amie)", text: $relationship)
                         .textInputAutocapitalization(.sentences)
@@ -288,6 +306,7 @@ private struct VoiceEnrollmentSheet: View {
                     existingCount: existing.sampleCount,
                     newSample: newEmbedding
                 )
+                existing.name = cleanName
                 existing.embedding = merged
                 existing.sampleCount += 1
                 existing.relationship = cleanRel
@@ -308,6 +327,75 @@ private struct VoiceEnrollmentSheet: View {
             dismiss()
         } catch {
             localError = error.localizedDescription
+        }
+    }
+}
+
+private struct VoiceProfileEditSheet: View {
+    @Environment(\.modelContext) private var modelContext
+    @Environment(\.dismiss) private var dismiss
+
+    let profile: VoiceProfile
+    let onSaved: (String) -> Void
+
+    @State private var name: String = ""
+    @State private var relationship: String = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Prénom (ex. Raphaël)", text: $name)
+                        .textInputAutocapitalization(.words)
+                        .autocorrectionDisabled()
+
+                    TextField("Lien / rôle (ex. Propriétaire, Ami, Collègue)", text: $relationship)
+                        .textInputAutocapitalization(.sentences)
+                } header: {
+                    Text("Modifier la personne")
+                } footer: {
+                    Text("L'empreinte vocale enregistrée (\(profile.sampleCount) échantillon\(profile.sampleCount > 1 ? "s" : "")) est conservée intacte.")
+                }
+                .listRowBackground(Color.mayaCard)
+
+                Section {
+                    Button("Supprimer cette personne", role: .destructive) {
+                        let removedName = profile.name
+                        modelContext.delete(profile)
+                        try? modelContext.save()
+                        onSaved("Profil vocal de \(removedName) supprimé.")
+                        dismiss()
+                    }
+                }
+                .listRowBackground(Color.mayaCard)
+            }
+            .scrollContentBackground(.hidden)
+            .background(Color.mayaBackground)
+            .navigationTitle("Modifier \(profile.name)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Annuler") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Enregistrer") {
+                        let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !cleanName.isEmpty else { return }
+                        profile.name = cleanName
+                        profile.relationship = relationship.trimmingCharacters(in: .whitespacesAndNewlines)
+                        profile.updatedAt = Date()
+                        try? modelContext.save()
+                        onSaved("Profil mis à jour : \(cleanName).")
+                        dismiss()
+                    }
+                    .foregroundStyle(Color.mayaAccent)
+                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .onAppear {
+                name = profile.name
+                relationship = profile.relationship
+            }
         }
     }
 }

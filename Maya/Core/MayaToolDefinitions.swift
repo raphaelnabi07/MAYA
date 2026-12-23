@@ -325,13 +325,13 @@ enum MayaToolDefinitions {
             ],
             [
                 "name": "forget_memory",
-                "description": "Supprime un souvenir obsolète ou erroné de la mémoire longue durée de Maya lorsque l'utilisateur demande d'oublier une information.",
+                "description": "Supprime réellement un ou plusieurs souvenirs de la mémoire longue durée de Maya lorsque l'utilisateur demande d'oublier ou supprimer une information mémorisée. Passe 'all' dans query pour tout effacer.",
                 "parameters": [
                     "type": "OBJECT",
                     "properties": [
                         "query": [
                             "type": "STRING",
-                            "description": "Mot-clé identifiant le souvenir à oublier."
+                            "description": "Mot-clé identifiant le souvenir à oublier, ou 'all' pour vider toute la mémoire."
                         ]
                     ],
                     "required": ["query"]
@@ -349,6 +349,62 @@ enum MayaToolDefinitions {
                         ]
                     ],
                     "required": ["query"]
+                ]
+            ],
+            [
+                "name": "delete_conversation",
+                "description": "Supprime RÉELLEMENT une ou plusieurs conversations de l'historique enregistré dans l'application Maya. Appelle toujours cet outil quand l'utilisateur demande de supprimer une conversation ou son historique.",
+                "parameters": [
+                    "type": "OBJECT",
+                    "properties": [
+                        "query": [
+                            "type": "STRING",
+                            "description": "Mot-clé dans le titre ou les messages de la conversation à supprimer (laisser vide si scope = 'last' ou 'all')."
+                        ],
+                        "scope": [
+                            "type": "STRING",
+                            "description": "'matching' (défaut, supprime les conversations contenant query), 'last' (supprime la dernière conversation passée), ou 'all' (efface tout l'historique)."
+                        ]
+                    ]
+                ]
+            ],
+            [
+                "name": "delete_habit",
+                "description": "Supprime RÉELLEMENT des verres d'eau, séances de sport ou habitudes enregistrées dans le suivi Maya. Appelle toujours cet outil quand l'utilisateur demande de supprimer ou retirer un verre d'eau, une séance de sport ou une habitude.",
+                "parameters": [
+                    "type": "OBJECT",
+                    "properties": [
+                        "habit_type": [
+                            "type": "STRING",
+                            "description": "Type à supprimer : 'eau', 'sport', ou 'all' (toutes habitudes)."
+                        ],
+                        "scope": [
+                            "type": "STRING",
+                            "description": "'last' (défaut, supprime la ou les dernières entrées), 'today' (tout aujourd'hui pour ce type), ou 'all' (tout l'historique pour ce type)."
+                        ],
+                        "count": [
+                            "type": "INTEGER",
+                            "description": "Quantité optionnelle à retirer (ex. 1 pour retirer 1 verre d'eau ou 1 séance)."
+                        ]
+                    ],
+                    "required": ["habit_type"]
+                ]
+            ],
+            [
+                "name": "delete_meal",
+                "description": "Supprime RÉELLEMENT un ou plusieurs repas enregistrés dans la section Repas & Suivi.",
+                "parameters": [
+                    "type": "OBJECT",
+                    "properties": [
+                        "query": [
+                            "type": "STRING",
+                            "description": "Nom ou mot-clé du repas à supprimer (optionnel si scope = 'last', 'today' ou 'all')."
+                        ],
+                        "scope": [
+                            "type": "STRING",
+                            "description": "'matching' (par nom), 'last' (dernier repas), 'today' (repas d'aujourd'hui), ou 'all' (tous les repas)."
+                        ]
+                    ]
                 ]
             ]
         ])
@@ -378,6 +434,9 @@ enum MayaToolDefinitions {
         case "recall_memories": return "Lecture de la mémoire…"
         case "forget_memory": return "Mise à jour de la mémoire…"
         case "search_conversation_history": return "Recherche dans l'historique…"
+        case "delete_conversation": return "Suppression dans l'historique…"
+        case "delete_habit": return "Suppression dans le suivi…"
+        case "delete_meal": return "Suppression du repas…"
         case "control_media": return "Contrôle de la musique…"
         case "log_habit": return "Enregistrement de l'habitude…"
         case "get_habits_summary": return "Bilan hydratation et habitudes…"

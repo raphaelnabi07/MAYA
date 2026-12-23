@@ -23,6 +23,8 @@ enum SpeechRecognitionError: LocalizedError {
 protocol SpeechRecognitionProviding: AnyObject {
     func requestPermissions() async -> Bool
     func startListening(
+        locale: Locale,
+        contextualStrings: [String]?,
         onTranscript: @escaping @MainActor (UUID, String, Bool) -> Void,
         onError: @escaping @MainActor (UUID, Error) -> Void
     ) throws -> UUID
@@ -31,14 +33,29 @@ protocol SpeechRecognitionProviding: AnyObject {
 }
 
 extension SpeechRecognitionProviding {
+    func startListening(
+        locale: Locale,
+        onTranscript: @escaping @MainActor (UUID, String, Bool) -> Void,
+        onError: @escaping @MainActor (UUID, Error) -> Void
+    ) throws -> UUID {
+        try startListening(locale: locale, contextualStrings: nil, onTranscript: onTranscript, onError: onError)
+    }
+
+    func startListening(
+        onTranscript: @escaping @MainActor (UUID, String, Bool) -> Void,
+        onError: @escaping @MainActor (UUID, Error) -> Void
+    ) throws -> UUID {
+        try startListening(locale: Locale(identifier: "fr-FR"), contextualStrings: nil, onTranscript: onTranscript, onError: onError)
+    }
+
     func snapshotRecentAudio() -> CapturedVoiceAudio? { nil }
 }
 
 @MainActor
 final class SpeechRecognitionService: SpeechRecognitionProviding {
     private let audioEngine = AVAudioEngine()
-    private let locale = Locale(identifier: "fr-FR")
-    private let audioCollector = AudioSampleCollector(maxDurationSeconds: 4.5)
+    private let defaultLocale = Locale(identifier: "fr-FR")
+    private let audioCollector = AudioSampleCollector(maxDurationSeconds: 10.0)
 
     private var speechRecognizer: SFSpeechRecognizer?
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
@@ -56,12 +73,15 @@ final class SpeechRecognitionService: SpeechRecognitionProviding {
     }
 
     func startListening(
+        locale: Locale = Locale(identifier: "fr-FR"),
+        contextualStrings: [String]? = nil,
         onTranscript: @escaping @MainActor (UUID, String, Bool) -> Void,
         onError: @escaping @MainActor (UUID, Error) -> Void
     ) throws -> UUID {
         stopListening()
 
-        guard let recognizer = SFSpeechRecognizer(locale: locale), recognizer.isAvailable else {
+        let effectiveRecognizer = SFSpeechRecognizer(locale: locale) ?? SFSpeechRecognizer(locale: defaultLocale)
+        guard let recognizer = effectiveRecognizer, recognizer.isAvailable else {
             throw SpeechRecognitionError.recognizerUnavailable
         }
 
@@ -74,7 +94,13 @@ final class SpeechRecognitionService: SpeechRecognitionProviding {
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
         request.addsPunctuation = false
-        request.contextualStrings = WakeWordDetector.contextualHints
+        if let contextualStrings {
+            request.contextualStrings = contextualStrings
+        } else if locale.identifier.lowercased().hasPrefix("fr") {
+            request.contextualStrings = WakeWordDetector.contextualHints
+        } else {
+            request.contextualStrings = ["Maya", "stop", "quit translation", "end meeting"]
+        }
         if recognizer.supportsOnDeviceRecognition {
             request.requiresOnDeviceRecognition = true
         }

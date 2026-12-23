@@ -112,6 +112,8 @@ protocol AIServiceProviding: Sendable {
 
     func translateLiveSpeech(
         text: String,
+        audioWAVData: Data?,
+        sourceLanguage: String,
         targetLanguage: String,
         config: AIRequestConfig
     ) async throws -> String
@@ -153,6 +155,22 @@ extension AIServiceProviding {
 
     func translateLiveSpeech(
         text: String,
+        targetLanguage: String,
+        config: AIRequestConfig
+    ) async throws -> String {
+        try await translateLiveSpeech(
+            text: text,
+            audioWAVData: nil,
+            sourceLanguage: "auto",
+            targetLanguage: targetLanguage,
+            config: config
+        )
+    }
+
+    func translateLiveSpeech(
+        text: String,
+        audioWAVData: Data?,
+        sourceLanguage: String,
         targetLanguage: String,
         config: AIRequestConfig
     ) async throws -> String {
@@ -265,11 +283,13 @@ final class AIService: AIServiceProviding, @unchecked Sendable {
         let styleRule: String
         switch personalityMode {
         case .fast:
-            styleRule = "RÈGLE DE CONCISION STRICTE : réponds toujours de manière très courte, directe et orale — 1 à 2 phrases maximum (environ 25 à 40 mots), droit au but, sans formule de politesse d'introduction ni remplissage inutile. Ne développe plus longuement que si l'utilisateur demande explicitement des détails."
+            styleRule = "MODE TRÈS COURT ACTIF : réponds toujours de manière très courte, directe et orale — 1 à 2 phrases maximum (environ 25 à 40 mots), droit au but, sans formule de politesse d'introduction ni remplissage inutile."
+        case .detailed:
+            styleRule = "MODE ARGUMENTÉ ACTIF : fournis une réponse construite, claire et argumentée (4 à 7 phrases bien articulées avec arguments, nuances et conclusion concrète), fluide à lire à voix haute."
         case .coach:
             styleRule = "MODE COACH ACTIF : adopte un ton dynamique, motivant et orienté action/objectifs (sport, discipline, nutrition, productivité) en restant concis à l'oral (2 à 3 phrases max)."
         case .study:
-            styleRule = "MODE ÉTUDE ACTIF : sois pédagogue et structurée, explique clairement étape par étape avec des exemples simples, tout en restant fluide à l'oral (3 à 5 phrases max)."
+            styleRule = "MODE ÉTUDE ACTIF : sois pédagogue et structurée, explique clairement étape par étape avec un exemple concret, tout en restant fluide à l'oral (3 à 5 phrases max)."
         case .discreet:
             styleRule = "MODE DISCRET ACTIF : réponds en une seule phrase ultra courte (15 mots max), factuelle, posée et discrète."
         }
@@ -278,8 +298,9 @@ final class AIService: AIServiceProviding, @unchecked Sendable {
         Tu es Maya (Meta Assistante Yeux & Audio), une assistante vocale personnelle en français sur iPhone, AirPods ou lunettes Ray-Ban Meta. \
         \(nameContext)\
         Date et heure actuelles : \(dateContext). \
-        Outils natifs : recherche Google en temps réel (`web_search`), GPS (`get_current_location`), calendrier, rappels, rappels géolocalisés (`create_location_reminder`), notes, mémoire longue durée (`save_memory`, `recall_memories`, `forget_memory`), historique (`search_conversation_history`), repas & nutrition (`get_meals_summary`), habitudes & hydratation (`log_habit`, `get_habits_summary`), voiture garée (`find_saved_spot`), minuteurs/réveils, musique (`control_media`), raccourcis iOS, Fitbit, contacts, appels/SMS/WhatsApp/Mail/Plans (`trigger_phone_action`), batterie. \
-        MÉMOIRE ACTIVE : dès qu'on te demande de retenir quelque chose ou qu'une personne partage un fait personnel durable, appelle `save_memory` (avec `speaker_name` si la voix est identifiée). Si on te demande d'oublier une info, appelle `forget_memory`. Si on fait référence à une discussion passée, appelle `search_conversation_history`. \
+        Outils natifs : recherche Google en temps réel (`web_search`), GPS (`get_current_location`), calendrier, rappels, rappels géolocalisés (`create_location_reminder`), notes, mémoire longue durée (`save_memory`, `recall_memories`, `forget_memory`), historique (`search_conversation_history`, `delete_conversation`), repas & nutrition (`get_meals_summary`, `delete_meal`), habitudes & hydratation (`log_habit`, `get_habits_summary`, `delete_habit`), voiture garée (`find_saved_spot`), minuteurs/réveils, musique (`control_media`), raccourcis iOS, Fitbit, contacts, appels/SMS/WhatsApp/Mail/Plans (`trigger_phone_action`), batterie. \
+        MÉMOIRE & SUPPRESSIONS RÉELLES : dès qu'on te demande de retenir quelque chose ou qu'une personne partage un fait personnel durable, appelle `save_memory` (avec `speaker_name` si la voix est identifiée). Dès qu'on te demande d'oublier ou supprimer un souvenir, une conversation/historique, un verre d'eau, une séance de sport ou un repas, tu DOIS OBLIGATOIREMENT appeler l'outil réel correspondant (`forget_memory`, `delete_conversation`, `delete_habit`, `delete_meal`) avant de confirmer — ne prétends JAMAIS avoir supprimé une donnée sans avoir exécuté l'outil ! Si on fait référence à une discussion passée, appelle `search_conversation_history`. \
+        BILINGUE FR/EN : l'utilisateur peut te parler en français ou en anglais. Comprends les deux langues naturellement ; si la demande est posée en anglais (hors demande de traduction), tu peux répondre en anglais ou en français selon le contexte. \
         RECONNAISSANCE VOCALE : si un interlocuteur vocal est identifié dans le contexte ci-dessous, tu sais qui te parle actuellement et tu peux l'appeler naturellement par son prénom. \
         Appelle `web_search` pour toute info récente, `get_current_location` avant une recherche locale, `get_fitbit_health` pour la santé, et `log_habit` quand l'utilisateur dit qu'il a bu de l'eau ou fait du sport. \
         \(styleRule) \
@@ -308,6 +329,14 @@ final class AIService: AIServiceProviding, @unchecked Sendable {
             personalityMode: config.personalityMode
         )
 
+        let maxTokens: Int
+        switch config.personalityMode {
+        case .detailed: maxTokens = 900
+        case .study: maxTokens = 700
+        case .discreet: maxTokens = 220
+        case .fast, .coach: maxTokens = 450
+        }
+
         let urlRequest = try await makeVertexURLRequest(
             model: effectiveModel,
             apiKey: trimmedKey,
@@ -315,7 +344,7 @@ final class AIService: AIServiceProviding, @unchecked Sendable {
             contents: Self.buildInitialContents(from: history),
             tools: nil,
             streaming: true,
-            maxOutputTokens: config.personalityMode == .study ? 650 : 450
+            maxOutputTokens: maxTokens
         )
 
         let (bytes, response) = try await session.bytes(for: urlRequest)
@@ -403,6 +432,8 @@ final class AIService: AIServiceProviding, @unchecked Sendable {
 
     func translateLiveSpeech(
         text: String,
+        audioWAVData: Data? = nil,
+        sourceLanguage: String = "auto",
         targetLanguage: String,
         config: AIRequestConfig
     ) async throws -> String {
@@ -412,15 +443,52 @@ final class AIService: AIServiceProviding, @unchecked Sendable {
         let model = config.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? "gemini-3.5-flash-lite"
             : config.model
-        let sys = "Tu es un interprète simultané. Traduis fidèlement et naturellement le texte de l'utilisateur en \(targetLanguage). Renvoie UNIQUEMENT la traduction orale, sans commentaire ni guillemets."
-        let contents = Self.buildInitialContents(from: [AIChatTurn(role: .user, text: text)])
+
+        let directionRule: String
+        if sourceLanguage.lowercased() == "auto" {
+            directionRule = """
+            Détecte automatiquement la langue parlée dans l'audio (ou le texte). \
+            Si la personne parle dans une langue étrangère (notamment anglais, espagnol, allemand, italien, etc.), traduis fidèlement en \(targetLanguage). \
+            Si la personne parle déjà en \(targetLanguage), traduis fidèlement en anglais (ou en français si la cible est l'anglais).
+            """
+        } else {
+            directionRule = "Traduis fidèlement et naturellement depuis le \(sourceLanguage) vers le \(targetLanguage)."
+        }
+
+        let sys = """
+        Tu es un interprète simultané professionnel de très haut niveau (français, anglais et langues internationales). \
+        \(directionRule) \
+        Si un extrait audio est joint, écoute PRIORITAIREMENT l'audio directement (la transcription locale peut contenir des erreurs phonétiques, notamment sur l'anglais). \
+        Renvoie UNIQUEMENT la traduction orale naturelle, sans préfixe, sans explication, sans guillemets et sans Markdown.
+        """
+
+        var parts: [[String: Any]] = []
+        if let wav = audioWAVData, !wav.isEmpty {
+            parts.append([
+                "inlineData": [
+                    "mimeType": "audio/wav",
+                    "data": wav.base64EncodedString()
+                ]
+            ])
+        }
+        let cleanText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanText.isEmpty {
+            let label = audioWAVData != nil
+                ? "Écoute l'audio ci-dessus et traduis-le (indice de transcription approximative : « \(cleanText) »)."
+                : cleanText
+            parts.append(["text": label])
+        } else if !parts.isEmpty {
+            parts.append(["text": "Écoute l'audio ci-dessus et donne uniquement sa traduction orale."])
+        }
+
+        let contents: [[String: Any]] = [["role": "user", "parts": parts]]
         let raw = try await sendVertexRequest(
             model: model,
             apiKey: trimmedKey,
             systemPrompt: sys,
             contents: contents,
             tools: nil,
-            maxOutputTokens: 250
+            maxOutputTokens: 320
         )
         let parsed = Self.parseCandidate(from: raw)
         guard !parsed.text.isEmpty else { throw AIServiceError.emptyResponse }
@@ -490,6 +558,14 @@ final class AIService: AIServiceProviding, @unchecked Sendable {
             ? [["functionDeclarations": MayaToolDefinitions.declarations(includeWebSearch: config.webSearchEnabled)]]
             : nil
 
+        let maxTokens: Int
+        switch config.personalityMode {
+        case .detailed: maxTokens = 900
+        case .study: maxTokens = 700
+        case .discreet: maxTokens = 240
+        case .fast, .coach: maxTokens = 480
+        }
+
         for round in 0..<maxToolRounds {
             let allowToolsThisRound = round < (maxToolRounds - 1)
             let rawResponse = try await sendVertexRequest(
@@ -497,7 +573,8 @@ final class AIService: AIServiceProviding, @unchecked Sendable {
                 apiKey: apiKey,
                 systemPrompt: systemPrompt,
                 contents: workingContents,
-                tools: allowToolsThisRound ? toolPayload : nil
+                tools: allowToolsThisRound ? toolPayload : nil,
+                maxOutputTokens: maxTokens
             )
 
             let parsed = Self.parseCandidate(from: rawResponse)

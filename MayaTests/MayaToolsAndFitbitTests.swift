@@ -397,7 +397,7 @@ private final class MockContactsProvider: ContactsAndActionsProviding {
 @MainActor
 private final class MockFitbitProvider: FitbitProviding {
     var isConnected: Bool = true
-    func connect(clientID: String) async throws {}
+    func connect(clientID: String, clientSecret: String?) async throws {}
     func disconnect() { isConnected = false }
     func fetchHealthSummary(date: String, clientID: String) async throws -> FitbitHealthSummary {
         FitbitHealthSummary(

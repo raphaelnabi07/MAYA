@@ -70,21 +70,28 @@ struct FitbitPKCE: Sendable {
 
 enum FitbitError: LocalizedError, Equatable {
     case missingClientID
+    case invalidClientIDFormat(String)
     case notConnected
     case authCancelled
-    case tokenExchangeFailed
+    case oauthDenied(String)
+    case tokenExchangeFailed(String)
     case apiError(Int)
 
     var errorDescription: String? {
         switch self {
         case .missingClientID:
-            return "Saisis d'abord ton Client ID Fitbit (dev.fitbit.com) dans les Réglages."
+            return "Saisis d'abord ton Client ID Fitbit (créé sur dev.fitbit.com) dans les Réglages."
+        case .invalidClientIDFormat(let hint):
+            return hint
         case .notConnected:
             return "Ton compte Google Fitbit n'est pas encore connecté. Connecte-le dans Maya → Réglages → Google Fitbit."
         case .authCancelled:
             return "Connexion Fitbit annulée."
-        case .tokenExchangeFailed:
-            return "Impossible d'obtenir le jeton d'accès Fitbit. Vérifie ton Client ID et l'URL de redirection maya://fitbit-auth."
+        case .oauthDenied(let detail):
+            return "Fitbit a refusé l'autorisation : \(detail)"
+        case .tokenExchangeFailed(let detail):
+            let suffix = detail.isEmpty ? "Vérifie ton Client ID, ton Client Secret (si app Personal) et l'URL de redirection maya://fitbit-auth sur dev.fitbit.com." : detail
+            return "Échange de jeton Fitbit impossible : \(suffix)"
         case .apiError(let code):
             return "Erreur API Fitbit (HTTP \(code))."
         }
@@ -94,9 +101,15 @@ enum FitbitError: LocalizedError, Equatable {
 @MainActor
 protocol FitbitProviding: AnyObject {
     var isConnected: Bool { get }
-    func connect(clientID: String) async throws
+    func connect(clientID: String, clientSecret: String?) async throws
     func disconnect()
     func fetchHealthSummary(date: String, clientID: String) async throws -> FitbitHealthSummary
+}
+
+extension FitbitProviding {
+    func connect(clientID: String) async throws {
+        try await connect(clientID: clientID, clientSecret: nil)
+    }
 }
 
 @MainActor
@@ -123,9 +136,39 @@ final class FitbitService: NSObject, FitbitProviding {
         try? keychain.delete(.fitbitRefreshToken)
     }
 
-    func connect(clientID: String) async throws {
+    /// Validates that the entered Client ID looks like a Fitbit dev.fitbit.com OAuth 2.0 Client ID
+    /// and catches common mistakes (pasting a Google Cloud API key or Google OAuth Client ID).
+    nonisolated static func validateClientID(_ raw: String) -> FitbitError? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .missingClientID }
+        if trimmed.hasPrefix("AIza") || trimmed.contains("googleusercontent.com") || trimmed.contains("{") {
+            return .invalidClientIDFormat(
+                "Tu as collé un identifiant Google Cloud. Fitbit exige un Client ID (6 caractères, ex. 23ABCD) créé gratuitement sur dev.fitbit.com/apps/new avec Callback URL : maya://fitbit-auth."
+            )
+        }
+        if trimmed.contains(" ") || trimmed.count > 24 {
+            return .invalidClientIDFormat(
+                "Format du Client ID Fitbit invalide (un Client ID dev.fitbit.com fait généralement 6 caractères alphanumériques, sans espace)."
+            )
+        }
+        return nil
+    }
+
+    nonisolated static func makeBasicAuthHeader(clientID: String, clientSecret: String?) -> String? {
+        let secret = clientSecret?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !secret.isEmpty else { return nil }
+        let raw = "\(clientID):\(secret)"
+        return "Basic \(Data(raw.utf8).base64EncodedString())"
+    }
+
+    func connect(clientID: String, clientSecret: String? = nil) async throws {
         let trimmedID = clientID.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedID.isEmpty else { throw FitbitError.missingClientID }
+        if let validationError = Self.validateClientID(trimmedID) {
+            throw validationError
+        }
+
+        let effectiveSecret = clientSecret?.trimmingCharacters(in: .whitespacesAndNewlines)
+            ?? keychain.load(.fitbitClientSecret)?.trimmingCharacters(in: .whitespacesAndNewlines)
 
         let pkce = FitbitPKCE()
         var components = URLComponents(string: "https://www.fitbit.com/oauth2/authorize")
@@ -135,11 +178,12 @@ final class FitbitService: NSObject, FitbitProviding {
             URLQueryItem(name: "redirect_uri", value: Self.redirectURI),
             URLQueryItem(name: "scope", value: "activity heartrate sleep profile"),
             URLQueryItem(name: "code_challenge", value: pkce.codeChallenge),
-            URLQueryItem(name: "code_challenge_method", value: "S256")
+            URLQueryItem(name: "code_challenge_method", value: "S256"),
+            URLQueryItem(name: "prompt", value: "login consent")
         ]
 
         guard let authURL = components?.url else {
-            throw FitbitError.tokenExchangeFailed
+            throw FitbitError.tokenExchangeFailed("URL OAuth invalide.")
         }
 
         let callbackURL: URL = try await withCheckedThrowingContinuation { continuation in
@@ -161,11 +205,20 @@ final class FitbitService: NSObject, FitbitProviding {
         self.authSession = nil
 
         let queryItems = URLComponents(url: callbackURL, resolvingAgainstBaseURL: false)?.queryItems
+        if let err = queryItems?.first(where: { $0.name == "error" })?.value {
+            let desc = queryItems?.first(where: { $0.name == "error_description" })?.value ?? err
+            throw FitbitError.oauthDenied(desc)
+        }
         guard let code = queryItems?.first(where: { $0.name == "code" })?.value else {
-            throw FitbitError.tokenExchangeFailed
+            throw FitbitError.tokenExchangeFailed("Aucun code d'autorisation renvoyé sur maya://fitbit-auth.")
         }
 
-        try await exchangeCodeForToken(code: code, clientID: trimmedID, verifier: pkce.codeVerifier)
+        try await exchangeCodeForToken(
+            code: code,
+            clientID: trimmedID,
+            clientSecret: effectiveSecret,
+            verifier: pkce.codeVerifier
+        )
     }
 
     func fetchHealthSummary(date: String = "today", clientID: String) async throws -> FitbitHealthSummary {
@@ -207,14 +260,17 @@ final class FitbitService: NSObject, FitbitProviding {
 
     // MARK: - Token Exchange & Auto Refresh
 
-    private func exchangeCodeForToken(code: String, clientID: String, verifier: String) async throws {
+    private func exchangeCodeForToken(code: String, clientID: String, clientSecret: String?, verifier: String) async throws {
         guard let url = URL(string: "https://api.fitbit.com/oauth2/token") else {
-            throw FitbitError.tokenExchangeFailed
+            throw FitbitError.tokenExchangeFailed("URL token Fitbit invalide.")
         }
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        if let basicHeader = Self.makeBasicAuthHeader(clientID: clientID, clientSecret: clientSecret) {
+            request.setValue(basicHeader, forHTTPHeaderField: "Authorization")
+        }
 
         var bodyComps = URLComponents()
         bodyComps.queryItems = [
@@ -229,15 +285,17 @@ final class FitbitService: NSObject, FitbitProviding {
         let (data, response) = try await session.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
-            throw FitbitError.tokenExchangeFailed
+            let serverMsg = Self.extractFitbitErrorMessage(from: data)
+            throw FitbitError.tokenExchangeFailed(serverMsg.isEmpty ? "HTTP \(status)" : "HTTP \(status) — \(serverMsg)")
         }
 
         try persistTokenResponse(data)
     }
 
     private func refreshAccessToken(clientID: String) async throws -> String {
+        let trimmedID = clientID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let refreshToken = keychain.load(.fitbitRefreshToken),
-              !clientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !trimmedID.isEmpty,
               let url = URL(string: "https://api.fitbit.com/oauth2/token") else {
             throw FitbitError.notConnected
         }
@@ -245,10 +303,13 @@ final class FitbitService: NSObject, FitbitProviding {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        if let basicHeader = Self.makeBasicAuthHeader(clientID: trimmedID, clientSecret: keychain.load(.fitbitClientSecret)) {
+            request.setValue(basicHeader, forHTTPHeaderField: "Authorization")
+        }
 
         var bodyComps = URLComponents()
         bodyComps.queryItems = [
-            URLQueryItem(name: "client_id", value: clientID.trimmingCharacters(in: .whitespacesAndNewlines)),
+            URLQueryItem(name: "client_id", value: trimmedID),
             URLQueryItem(name: "grant_type", value: "refresh_token"),
             URLQueryItem(name: "refresh_token", value: refreshToken)
         ]
@@ -268,13 +329,23 @@ final class FitbitService: NSObject, FitbitProviding {
     private func persistTokenResponse(_ data: Data) throws -> String {
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let accessToken = json["access_token"] as? String else {
-            throw FitbitError.tokenExchangeFailed
+            throw FitbitError.tokenExchangeFailed("Réponse JSON sans access_token.")
         }
         try keychain.save(accessToken, for: .fitbitAccessToken)
         if let refreshToken = json["refresh_token"] as? String {
             try keychain.save(refreshToken, for: .fitbitRefreshToken)
         }
         return accessToken
+    }
+
+    private nonisolated static func extractFitbitErrorMessage(from data: Data) -> String {
+        if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let errors = json["errors"] as? [[String: Any]],
+           let first = errors.first,
+           let message = first["message"] as? String {
+            return message
+        }
+        return String(data: data, encoding: .utf8)?.prefix(160).description ?? ""
     }
 
     private func performGET(url: URL, token: String) async throws -> (Data, Int) {

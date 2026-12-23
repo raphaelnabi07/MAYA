@@ -5,7 +5,11 @@ import UIKit
 
 enum MayaSpecialMode: Equatable, Sendable {
     case none
-    case liveTranslation(targetLanguage: String)
+    case liveTranslation(
+        source: SupportedSpokenLanguage,
+        target: SupportedSpokenLanguage,
+        detected: SupportedSpokenLanguage? = nil
+    )
     case meetingRecording(startedAt: Date)
 
     var isActive: Bool {
@@ -29,6 +33,7 @@ final class MayaAssistantController: ObservableObject {
     @Published private(set) var glassesState: GlassesConnectionState = .sdkNotInstalled
     @Published private(set) var activeConversation: Conversation?
     @Published private(set) var recognizedSpeaker: SpeakerIdentificationResult?
+    @Published private(set) var detectedSpokenLanguage: SupportedSpokenLanguage = .french
     @Published private(set) var specialMode: MayaSpecialMode = .none
     @Published private(set) var isOfflineFallbackActive: Bool = false
 
@@ -77,6 +82,8 @@ final class MayaAssistantController: ObservableObject {
     private var meetingCurrentSegment: String = ""
     private var bargeInTriggered: Bool = false
     private var streamedAnySentenceThisTurn: Bool = false
+    private var activeCommandLocale: Locale = Locale(identifier: "fr-FR")
+    private var didAttemptEnglishRetryForCurrentTurn: Bool = false
 
     private var silenceTimerTask: Task<Void, Never>?
     private var inactivityTimerTask: Task<Void, Never>?
@@ -152,6 +159,15 @@ final class MayaAssistantController: ObservableObject {
 
         self.audioRoute = self.audioSession.currentRoute
         self.glassesState = self.metaGlasses.connectionState
+
+        if let executor = self.toolsExecutor as? MayaToolsExecutor {
+            executor.activeConversationIDProvider = { [weak self] in
+                self?.activeConversation?.id
+            }
+            executor.onActiveConversationDeleted = { [weak self] in
+                self?.activeConversation = nil
+            }
+        }
 
         wireCallbacks()
     }
@@ -280,6 +296,112 @@ final class MayaAssistantController: ObservableObject {
         enterStandbyListening()
     }
 
+    /// Updates personality mode immediately from the Home screen badge.
+    func setPersonalityMode(_ mode: AssistantPersonalityMode) {
+        settings.personalityMode = mode
+    }
+
+    /// Toggles spoken command language between French and English (or auto-detected).
+    func switchCommandLanguage(_ language: SupportedSpokenLanguage) {
+        detectedSpokenLanguage = language == .auto ? .french : language
+        activeCommandLocale = language.speechLocale
+        if phase == .listeningCommand {
+            let gen = conversationGeneration
+            beginCommandListening(generation: gen)
+        } else if phase == .standby && isStandbyEnabled {
+            enterStandbyListening()
+        }
+    }
+
+    /// Submits a typed request from the always-available keyboard bar (library / silent mode).
+    func submitKeyboardPrompt(_ rawText: String, silent: Bool? = nil) {
+        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+
+        let shouldBeSilent = silent ?? settings.keyboardSilentReplies
+        lastErrorMessage = nil
+        cancelAllTasksAndStopListening()
+        soundCues.stopThinkingPulse()
+        speechSynthesis.stop()
+
+        if let detected = LanguageDetector.detectLanguage(in: trimmed),
+           detected == .french || detected == .english {
+            detectedSpokenLanguage = detected
+            activeCommandLocale = detected.speechLocale
+        }
+
+        let generation = UUID()
+        conversationGeneration = generation
+
+        activeFlowTask = Task { @MainActor [weak self] in
+            await self?.processUserUtterance(trimmed, generation: generation, silentReply: shouldBeSilent)
+        }
+    }
+
+    /// Starts continuous meeting recording directly from the Home screen pill.
+    func startMeetingRecordingFromUI() {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.lastErrorMessage = nil
+            let granted = await self.speechRecognition.requestPermissions()
+            guard granted else {
+                self.lastErrorMessage = SpeechRecognitionError.permissionDenied.errorDescription
+                return
+            }
+            try? self.audioSession.configureAndActivate()
+            if self.isStandbyEnabled { self.audioSession.startSilentKeepAlive() }
+            self.cancelAllTasksAndStopListening()
+            let gen = UUID()
+            self.conversationGeneration = gen
+            self.activeFlowTask = Task { @MainActor [weak self] in
+                await self?.startMeetingRecordingMode(generation: gen)
+            }
+        }
+    }
+
+    /// Starts live bidirectional translation mode directly from the Home screen pill.
+    func startLiveTranslationFromUI(
+        source: SupportedSpokenLanguage? = nil,
+        target: SupportedSpokenLanguage? = nil
+    ) {
+        let resolvedSource = source ?? SupportedSpokenLanguage(rawValue: settings.translationSourceLanguage) ?? .auto
+        let resolvedTarget = target ?? SupportedSpokenLanguage(rawValue: settings.translationTargetLanguage) ?? .french
+        settings.translationSourceLanguage = resolvedSource.rawValue
+        settings.translationTargetLanguage = resolvedTarget.rawValue
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.lastErrorMessage = nil
+            let granted = await self.speechRecognition.requestPermissions()
+            guard granted else {
+                self.lastErrorMessage = SpeechRecognitionError.permissionDenied.errorDescription
+                return
+            }
+            try? self.audioSession.configureAndActivate()
+            if self.isStandbyEnabled { self.audioSession.startSilentKeepAlive() }
+            self.cancelAllTasksAndStopListening()
+            let gen = UUID()
+            self.conversationGeneration = gen
+            self.activeFlowTask = Task { @MainActor [weak self] in
+                await self?.startLiveTranslationMode(
+                    source: resolvedSource,
+                    target: resolvedTarget,
+                    generation: gen
+                )
+            }
+        }
+    }
+
+    /// Updates source/target language live while already in translation mode.
+    func updateLiveTranslationLanguages(source: SupportedSpokenLanguage, target: SupportedSpokenLanguage) {
+        settings.translationSourceLanguage = source.rawValue
+        settings.translationTargetLanguage = target.rawValue
+        guard case .liveTranslation = specialMode else { return }
+        specialMode = .liveTranslation(source: source, target: target, detected: nil)
+        let gen = conversationGeneration
+        beginSpecialModeListening(generation: gen)
+    }
+
     /// Tests the currently configured voice from Settings.
     func testCurrentVoice() {
         speechSynthesis.resetElevenLabsQuotaCooldown()
@@ -288,12 +410,11 @@ final class MayaAssistantController: ObservableObject {
             cancelAllTasksAndStopListening()
         }
         let sample = "Bonjour\(settings.userFirstName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : " \(settings.userFirstName.trimmingCharacters(in: .whitespacesAndNewlines))"), je suis Maya, ton assistante vocale."
-        let apiKey = keychain.load(.elevenLabsAPIKey)
 
         Task { @MainActor [weak self] in
             guard let self else { return }
             try? self.audioSession.configureAndActivate()
-            await self.speechSynthesis.speak(sample, settings: self.settings, elevenLabsAPIKey: apiKey)
+            await self.speakDirect(sample)
             if wasStandby && self.isStandbyEnabled && !self.phase.isConversationActive {
                 self.enterStandbyListening()
             }
@@ -341,6 +462,7 @@ final class MayaAssistantController: ObservableObject {
 
         do {
             let sessionID = try speechRecognition.startListening(
+                locale: activeCommandLocale,
                 onTranscript: { [weak self] sid, text, isFinal in
                     self?.handleStandbyTranscript(sessionID: sid, transcript: text, isFinal: isFinal)
                 },
@@ -518,26 +640,27 @@ final class MayaAssistantController: ObservableObject {
         liveTranscript = settings.greetingPrompt
         remoteCommands.updateNowPlaying(statusSubtitle: "Maya parle…")
 
-        let elevenKey = keychain.load(.elevenLabsAPIKey)
-        await speechSynthesis.speak(settings.greetingPrompt, settings: settings, elevenLabsAPIKey: elevenKey)
+        await speakDirect(settings.greetingPrompt)
 
         guard !Task.isCancelled, conversationGeneration == generation else { return }
         beginCommandListening(generation: generation)
     }
 
-    // MARK: - Active Command Listening (1.8s silence / 10s inactivity timeout)
+    // MARK: - Active Command Listening (fast silence / 10s inactivity timeout)
 
     private func beginCommandListening(generation: UUID) {
         guard conversationGeneration == generation else { return }
 
         cancelTimersAndStopListening()
         currentCommandTranscript = ""
+        didAttemptEnglishRetryForCurrentTurn = false
         liveTranscript = ""
         phase = .listeningCommand
         remoteCommands.updateNowPlaying(statusSubtitle: "À l'écoute…")
 
         do {
             let sessionID = try speechRecognition.startListening(
+                locale: activeCommandLocale,
                 onTranscript: { [weak self] sid, text, isFinal in
                     self?.handleCommandTranscript(
                         sessionID: sid,
@@ -594,6 +717,20 @@ final class MayaAssistantController: ObservableObject {
 
         currentCommandTranscript = trimmed
         liveTranscript = trimmed
+
+        // Automatically detect French vs English spoken language on commands and switch locale dynamically.
+        if let detected = LanguageDetector.detectLanguage(in: trimmed),
+           detected == .french || detected == .english {
+            detectedSpokenLanguage = detected
+            if detected == .english && activeCommandLocale.identifier.lowercased().hasPrefix("fr") {
+                activeCommandLocale = Locale(identifier: "en-US")
+                if !didAttemptEnglishRetryForCurrentTurn && trimmed.count <= 26 {
+                    didAttemptEnglishRetryForCurrentTurn = true
+                }
+            } else if detected == .french && activeCommandLocale.identifier.lowercased().hasPrefix("en") {
+                activeCommandLocale = Locale(identifier: "fr-FR")
+            }
+        }
 
         if isFinal {
             commitCommandTranscript(generation: generation)
@@ -669,8 +806,18 @@ final class MayaAssistantController: ObservableObject {
 
     // MARK: - Utterance Processing, Photo Commands, AI & TTS Loop
 
-    private func processUserUtterance(_ rawText: String, generation: UUID) async {
+    private func processUserUtterance(
+        _ rawText: String,
+        generation: UUID,
+        silentReply: Bool = false
+    ) async {
         guard !Task.isCancelled, conversationGeneration == generation else { return }
+
+        if let detected = LanguageDetector.detectLanguage(in: rawText),
+           detected == .french || detected == .english {
+            detectedSpokenLanguage = detected
+            activeCommandLocale = detected.speechLocale
+        }
 
         let intent = IntentClassifier.classify(rawText)
 
@@ -680,14 +827,15 @@ final class MayaAssistantController: ObservableObject {
             phase = .speaking
             liveTranscript = "À bientôt."
             remoteCommands.updateNowPlaying(statusSubtitle: "Extinction de Maya…")
-            let elevenKey = keychain.load(.elevenLabsAPIKey)
-            await speechSynthesis.speak("À bientôt.", settings: settings, elevenLabsAPIKey: elevenKey)
+            if !silentReply {
+                await speakDirect("À bientôt.")
+            }
             guard !Task.isCancelled, conversationGeneration == generation else { return }
             shutdownApplicationCleanly()
             return
 
         case .closeConversation:
-            if settings.soundCuesEnabled {
+            if settings.soundCuesEnabled && !silentReply {
                 soundCues.playPauseCue()
             }
             endConversationSilently()
@@ -700,17 +848,19 @@ final class MayaAssistantController: ObservableObject {
         case .switchPersonalityMode(let newMode):
             settings.personalityMode = newMode
             let confirm = "Mode \(newMode.displayName) activé."
-            phase = .speaking
             liveTranscript = confirm
-            let elevenKey = keychain.load(.elevenLabsAPIKey)
-            await speechSynthesis.speak(confirm, settings: settings, elevenLabsAPIKey: elevenKey)
+            if !silentReply {
+                phase = .speaking
+                await speakDirect(confirm)
+            }
             guard !Task.isCancelled, conversationGeneration == generation else { return }
             endConversationSilently()
             return
 
-        case .startLiveTranslation(let targetLanguage):
-            settings.translationTargetLanguage = targetLanguage
-            await startLiveTranslationMode(targetLanguage: targetLanguage, generation: generation)
+        case .startLiveTranslation(let sourceLanguage, let targetLanguage):
+            settings.translationSourceLanguage = sourceLanguage.rawValue
+            settings.translationTargetLanguage = targetLanguage.rawValue
+            await startLiveTranslationMode(source: sourceLanguage, target: targetLanguage, generation: generation)
             return
 
         case .startMeetingRecording:
@@ -718,13 +868,13 @@ final class MayaAssistantController: ObservableObject {
             return
 
         case .morningBriefing:
-            if settings.soundCuesEnabled {
+            if settings.soundCuesEnabled && !silentReply {
                 soundCues.playEndOfSpeechTum()
             }
             let briefingPrompt = """
             Fais-moi mon briefing du matin personnalisé : utilise `get_current_location` puis `web_search` pour la météo du jour et 2 actualités majeures, `get_calendar_events` (aujourd'hui), `get_reminders`, et `get_fitbit_health` (today) si connecté. Résume le tout à l'oral de façon claire et fluide en 4 à 5 phrases maximum.
             """
-            await sendPromptToAI(prompt: briefingPrompt, displayTitle: "Briefing du matin", imageJPEGData: nil, generation: generation)
+            await sendPromptToAI(prompt: briefingPrompt, displayTitle: "Briefing du matin", imageJPEGData: nil, generation: generation, silentReply: silentReply)
             return
 
         case .saveCarSpot(let prompt):
@@ -744,7 +894,7 @@ final class MayaAssistantController: ObservableObject {
             return
 
         case .takeAndSavePhoto(let prompt):
-            if settings.soundCuesEnabled {
+            if settings.soundCuesEnabled && !silentReply {
                 soundCues.playEndOfSpeechTum()
             }
             phase = .capturingPhoto
@@ -770,12 +920,12 @@ final class MayaAssistantController: ObservableObject {
                 appendMessage(role: .user, content: prompt, imageData: jpegData, to: conversation)
                 appendMessage(role: .assistant, content: confirmation, imageData: nil, to: conversation)
 
-                phase = .speaking
                 liveTranscript = confirmation
-                remoteCommands.updateNowPlaying(statusSubtitle: "Maya parle…")
-
-                let elevenKey = keychain.load(.elevenLabsAPIKey)
-                await speechSynthesis.speak(confirmation, settings: settings, elevenLabsAPIKey: elevenKey)
+                if !silentReply {
+                    phase = .speaking
+                    remoteCommands.updateNowPlaying(statusSubtitle: "Maya parle…")
+                    await speakDirect(confirmation)
+                }
                 guard !Task.isCancelled, conversationGeneration == generation else { return }
 
                 endConversationSilently()
@@ -783,11 +933,11 @@ final class MayaAssistantController: ObservableObject {
                 guard !Task.isCancelled, conversationGeneration == generation else { return }
                 let message = error.localizedDescription
                 lastErrorMessage = message
-                await speakErrorAndContinue(message, generation: generation)
+                await speakErrorAndContinue(message, generation: generation, silentReply: silentReply)
             }
 
         case .photoQuestion(let command, let prompt):
-            if settings.soundCuesEnabled {
+            if settings.soundCuesEnabled && !silentReply {
                 soundCues.playEndOfSpeechTum()
                 soundCues.startThinkingPulse()
             }
@@ -814,13 +964,13 @@ final class MayaAssistantController: ObservableObject {
                     soundCues.stopThinkingPulse()
                     return
                 }
-                await sendPromptToAI(prompt: prompt, imageJPEGData: jpegData, generation: generation)
+                await sendPromptToAI(prompt: prompt, imageJPEGData: jpegData, generation: generation, silentReply: silentReply)
             } catch {
                 soundCues.stopThinkingPulse()
                 guard !Task.isCancelled, conversationGeneration == generation else { return }
                 let message = error.localizedDescription
                 lastErrorMessage = message
-                await speakErrorAndContinue(message, generation: generation)
+                await speakErrorAndContinue(message, generation: generation, silentReply: silentReply)
             }
 
         case .textQuestion(let prompt):
@@ -828,10 +978,10 @@ final class MayaAssistantController: ObservableObject {
                 endConversationSilently()
                 return
             }
-            if settings.soundCuesEnabled {
+            if settings.soundCuesEnabled && !silentReply {
                 soundCues.playEndOfSpeechTum()
             }
-            await sendPromptToAI(prompt: prompt, imageJPEGData: nil, generation: generation)
+            await sendPromptToAI(prompt: prompt, imageJPEGData: nil, generation: generation, silentReply: silentReply)
         }
     }
 
@@ -839,7 +989,8 @@ final class MayaAssistantController: ObservableObject {
         prompt: String,
         displayTitle: String? = nil,
         imageJPEGData: Data?,
-        generation: UUID
+        generation: UUID,
+        silentReply: Bool = false
     ) async {
         guard !Task.isCancelled, conversationGeneration == generation else { return }
 
@@ -848,7 +999,7 @@ final class MayaAssistantController: ObservableObject {
         lastErrorMessage = nil
         isOfflineFallbackActive = false
         remoteCommands.updateNowPlaying(statusSubtitle: "Maya réfléchit…")
-        if settings.soundCuesEnabled {
+        if settings.soundCuesEnabled && !silentReply {
             soundCues.startThinkingPulse()
         }
 
@@ -879,36 +1030,39 @@ final class MayaAssistantController: ObservableObject {
 
         do {
             activeToolLabel = nil
-            let elevenKey = keychain.load(.elevenLabsAPIKey)
 
             // Fast streaming path for pure conversational questions that don't require external tools
-            if settings.streamingVoiceEnabled,
+            if !silentReply,
+               settings.streamingVoiceEnabled,
                imageJPEGData == nil,
                Self.shouldUseFastStreaming(for: prompt),
                !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 streamedAnySentenceThisTurn = false
+                bargeInTriggered = false
                 do {
                     let streamed = try await aiService.streamDirectReply(
                         history: history,
                         config: config,
                         onSentence: { [weak self] sentence in
-                            await self?.handleStreamedSentence(sentence, elevenKey: elevenKey, generation: generation)
+                            await self?.handleStreamedSentence(sentence, generation: generation)
                         }
                     )
                     soundCues.stopThinkingPulse()
                     guard !Task.isCancelled, conversationGeneration == generation else { return }
-                    appendMessage(role: .assistant, content: streamed.text, imageData: nil, to: conversation)
+                    if let activeConv = activeConversation {
+                        appendMessage(role: .assistant, content: streamed.text, imageData: nil, to: activeConv)
+                    }
                     if bargeInTriggered {
                         bargeInTriggered = false
-                        beginCommandListening(generation: generation)
+                        endConversationSilently()
                         return
                     }
                     if !TextProcessing.endsWithQuestion(streamed.text) {
-                        let interrupted = await speakWithOptionalBargeIn("Tu veux répondre ?", elevenKey: elevenKey, generation: generation)
+                        let interrupted = await speakWithOptionalBargeIn("Tu veux répondre ?", generation: generation)
                         guard !Task.isCancelled, conversationGeneration == generation else { return }
                         if interrupted {
                             bargeInTriggered = false
-                            beginCommandListening(generation: generation)
+                            endConversationSilently()
                             return
                         }
                     }
@@ -940,27 +1094,40 @@ final class MayaAssistantController: ObservableObject {
             activeToolLabel = nil
             guard !Task.isCancelled, conversationGeneration == generation else { return }
 
-            appendMessage(role: .assistant, content: result.text, imageData: nil, to: conversation)
+            if let activeConv = activeConversation {
+                appendMessage(role: .assistant, content: result.text, imageData: nil, to: activeConv)
+            }
+
+            if silentReply {
+                liveTranscript = result.text
+                if isStandbyEnabled {
+                    enterStandbyListening()
+                    liveTranscript = result.text
+                } else {
+                    phase = .idle
+                }
+                return
+            }
 
             phase = .speaking
             liveTranscript = result.text
             remoteCommands.updateNowPlaying(statusSubtitle: "Maya parle…")
 
-            let interruptedMain = await speakWithOptionalBargeIn(result.text, elevenKey: elevenKey, generation: generation)
+            let interruptedMain = await speakWithOptionalBargeIn(result.text, generation: generation)
             guard !Task.isCancelled, conversationGeneration == generation else { return }
             if interruptedMain {
                 bargeInTriggered = false
-                beginCommandListening(generation: generation)
+                endConversationSilently()
                 return
             }
 
             // If the AI did NOT end with a question, ask "Tu veux répondre ?" before listening.
             if !TextProcessing.endsWithQuestion(result.text) {
-                let interruptedFollowUp = await speakWithOptionalBargeIn("Tu veux répondre ?", elevenKey: elevenKey, generation: generation)
+                let interruptedFollowUp = await speakWithOptionalBargeIn("Tu veux répondre ?", generation: generation)
                 guard !Task.isCancelled, conversationGeneration == generation else { return }
                 if interruptedFollowUp {
                     bargeInTriggered = false
-                    beginCommandListening(generation: generation)
+                    endConversationSilently()
                     return
                 }
             }
@@ -982,19 +1149,33 @@ final class MayaAssistantController: ObservableObject {
                     audioRoute: audioRoute.summary,
                     dailyWaterGoal: settings.dailyWaterGoal
                 )
-                appendMessage(role: .assistant, content: offlineReply, imageData: nil, to: conversation)
-                phase = .speaking
+                if let activeConv = activeConversation {
+                    appendMessage(role: .assistant, content: offlineReply, imageData: nil, to: activeConv)
+                }
                 liveTranscript = offlineReply
-                let elevenKey = keychain.load(.elevenLabsAPIKey)
-                await speechSynthesis.speak(offlineReply, settings: settings, elevenLabsAPIKey: elevenKey)
+                if silentReply {
+                    if isStandbyEnabled {
+                        enterStandbyListening()
+                        liveTranscript = offlineReply
+                    } else {
+                        phase = .idle
+                    }
+                    return
+                }
+                phase = .speaking
+                let interrupted = await speakWithOptionalBargeIn(offlineReply, generation: generation)
                 guard !Task.isCancelled, conversationGeneration == generation else { return }
-                beginCommandListening(generation: generation)
+                if interrupted {
+                    endConversationSilently()
+                } else {
+                    beginCommandListening(generation: generation)
+                }
                 return
             }
 
             let message = error.localizedDescription
             lastErrorMessage = message
-            await speakErrorAndContinue(message, generation: generation)
+            await speakErrorAndContinue(message, generation: generation, silentReply: silentReply)
         }
     }
 
@@ -1091,8 +1272,7 @@ final class MayaAssistantController: ObservableObject {
 
             phase = .speaking
             liveTranscript = parsed.spokenSummary
-            let elevenKey = keychain.load(.elevenLabsAPIKey)
-            await speechSynthesis.speak(parsed.spokenSummary, settings: settings, elevenLabsAPIKey: elevenKey)
+            await speakDirect(parsed.spokenSummary)
             guard !Task.isCancelled, conversationGeneration == generation else { return }
             endConversationSilently()
         } catch {
@@ -1171,8 +1351,7 @@ final class MayaAssistantController: ObservableObject {
 
             phase = .speaking
             liveTranscript = reply
-            let elevenKey = keychain.load(.elevenLabsAPIKey)
-            await speechSynthesis.speak(reply, settings: settings, elevenLabsAPIKey: elevenKey)
+            await speakDirect(reply)
             guard !Task.isCancelled, conversationGeneration == generation else { return }
             endConversationSilently()
         } catch {
@@ -1201,22 +1380,27 @@ final class MayaAssistantController: ObservableObject {
 
         phase = .speaking
         liveTranscript = reply
-        let elevenKey = keychain.load(.elevenLabsAPIKey)
-        await speechSynthesis.speak(reply, settings: settings, elevenLabsAPIKey: elevenKey)
+        await speakDirect(reply)
         guard !Task.isCancelled, conversationGeneration == generation else { return }
         endConversationSilently()
     }
 
-    // MARK: - Live Ear Translation Mode
+    // MARK: - Live Ear Translation Mode (Native English ASR + Gemini Audio Multimodal)
 
-    private func startLiveTranslationMode(targetLanguage: String, generation: UUID) async {
-        specialMode = .liveTranslation(targetLanguage: targetLanguage)
-        let intro = "Mode traducteur vers \(targetLanguage) activé. Parle ou fais écouter, dis « quitte le mode traducteur » pour arrêter."
+    private func startLiveTranslationMode(
+        source: SupportedSpokenLanguage,
+        target: SupportedSpokenLanguage,
+        generation: UUID
+    ) async {
+        specialMode = .liveTranslation(source: source, target: target, detected: nil)
+        let label = source == .auto
+            ? "automatique vers \(target.displayName)"
+            : "\(source.displayName) vers \(target.displayName)"
+        let intro = "Mode traducteur \(label) activé. Parle ou fais écouter, dis « quitte le mode traducteur » pour arrêter."
         phase = .speaking
         liveTranscript = intro
-        remoteCommands.updateNowPlaying(statusSubtitle: "Traducteur → \(targetLanguage)")
-        let elevenKey = keychain.load(.elevenLabsAPIKey)
-        await speechSynthesis.speak(intro, settings: settings, elevenLabsAPIKey: elevenKey)
+        remoteCommands.updateNowPlaying(statusSubtitle: "Traducteur \(source.shortCode) → \(target.shortCode)")
+        await speakDirect(intro)
         guard !Task.isCancelled, conversationGeneration == generation else { return }
         beginSpecialModeListening(generation: generation)
     }
@@ -1231,8 +1415,7 @@ final class MayaAssistantController: ObservableObject {
         phase = .speaking
         liveTranscript = intro
         remoteCommands.updateNowPlaying(statusSubtitle: "Enregistrement réunion…")
-        let elevenKey = keychain.load(.elevenLabsAPIKey)
-        await speechSynthesis.speak(intro, settings: settings, elevenLabsAPIKey: elevenKey)
+        await speakDirect(intro)
         guard !Task.isCancelled, conversationGeneration == generation else { return }
         beginSpecialModeListening(generation: generation)
     }
@@ -1260,8 +1443,7 @@ final class MayaAssistantController: ObservableObject {
             let bye = "Mode traducteur désactivé."
             phase = .speaking
             liveTranscript = bye
-            let elevenKey = keychain.load(.elevenLabsAPIKey)
-            await speechSynthesis.speak(bye, settings: settings, elevenLabsAPIKey: elevenKey)
+            await speakDirect(bye)
             endConversationSilently()
 
         case .meetingRecording:
@@ -1277,8 +1459,7 @@ final class MayaAssistantController: ObservableObject {
                 let emptyMsg = "Enregistrement terminé, aucune parole détectée."
                 phase = .speaking
                 liveTranscript = emptyMsg
-                let elevenKey = keychain.load(.elevenLabsAPIKey)
-                await speechSynthesis.speak(emptyMsg, settings: settings, elevenLabsAPIKey: elevenKey)
+                await speakDirect(emptyMsg)
                 endConversationSilently()
                 return
             }
@@ -1309,8 +1490,7 @@ final class MayaAssistantController: ObservableObject {
 
                 phase = .speaking
                 liveTranscript = summary.spokenBrief
-                let elevenKey = keychain.load(.elevenLabsAPIKey)
-                await speechSynthesis.speak(summary.spokenBrief, settings: settings, elevenLabsAPIKey: elevenKey)
+                await speakDirect(summary.spokenBrief)
                 endConversationSilently()
             } catch {
                 soundCues.stopThinkingPulse()
@@ -1330,8 +1510,25 @@ final class MayaAssistantController: ObservableObject {
         currentCommandTranscript = ""
         phase = .listeningCommand
 
+        let listenLocale: Locale
+        switch specialMode {
+        case .liveTranslation(let source, let target, _):
+            if source == .auto {
+                // When auto-translating to French, default ASR to en-US so English speech is decoded crisply;
+                // Gemini multimodal also hears the raw WAV directly for any other language (including French).
+                listenLocale = target == .french ? Locale(identifier: "en-US") : Locale(identifier: "fr-FR")
+            } else {
+                listenLocale = source.speechLocale
+            }
+        case .meetingRecording:
+            listenLocale = activeCommandLocale
+        case .none:
+            listenLocale = Locale(identifier: "fr-FR")
+        }
+
         do {
             let sessionID = try speechRecognition.startListening(
+                locale: listenLocale,
                 onTranscript: { [weak self] sid, text, isFinal in
                     self?.handleSpecialModeTranscript(sessionID: sid, generation: generation, transcript: text, isFinal: isFinal)
                 },
@@ -1372,10 +1569,16 @@ final class MayaAssistantController: ObservableObject {
                 beginSpecialModeListening(generation: generation)
             }
 
-        case .liveTranslation(let targetLanguage):
+        case .liveTranslation(let source, let target, _):
             currentCommandTranscript = trimmed
+            if source == .auto, let detected = LanguageDetector.detectLanguage(in: trimmed) {
+                specialMode = .liveTranslation(source: source, target: target, detected: detected)
+                if detected == .french || detected == .english {
+                    detectedSpokenLanguage = detected
+                }
+            }
             if isFinal {
-                commitLiveTranslationChunk(targetLanguage: targetLanguage, generation: generation)
+                commitLiveTranslationChunk(source: source, target: target, generation: generation)
             } else {
                 silenceTimerTask?.cancel()
                 let delayNanos = UInt64(effectiveEndOfUtteranceSilence * 1_000_000_000)
@@ -1384,7 +1587,7 @@ final class MayaAssistantController: ObservableObject {
                     guard !Task.isCancelled, let self else { return }
                     guard self.activeListeningSessionID == sessionID,
                           self.conversationGeneration == generation else { return }
-                    self.commitLiveTranslationChunk(targetLanguage: targetLanguage, generation: generation)
+                    self.commitLiveTranslationChunk(source: source, target: target, generation: generation)
                 }
             }
 
@@ -1406,9 +1609,9 @@ final class MayaAssistantController: ObservableObject {
             }
             // Seamlessly rollover to keep recording long meetings across Apple's ~60s task cap.
             beginSpecialModeListening(generation: generation)
-        case .liveTranslation(let targetLanguage):
+        case .liveTranslation(let source, let target, _):
             if !currentCommandTranscript.isEmpty {
-                commitLiveTranslationChunk(targetLanguage: targetLanguage, generation: generation)
+                commitLiveTranslationChunk(source: source, target: target, generation: generation)
             } else {
                 beginSpecialModeListening(generation: generation)
             }
@@ -1417,13 +1620,31 @@ final class MayaAssistantController: ObservableObject {
         }
     }
 
-    private func commitLiveTranslationChunk(targetLanguage: String, generation: UUID) {
+    private func commitLiveTranslationChunk(
+        source: SupportedSpokenLanguage,
+        target: SupportedSpokenLanguage,
+        generation: UUID
+    ) {
         let textToTranslate = currentCommandTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
         currentCommandTranscript = ""
+        // Capture raw spoken PCM audio BEFORE stopping listening so Gemini hears the real English/foreign speech directly!
+        let audioWAV = speechRecognition.snapshotRecentAudio()?.makeWAVData16kHz(maxSeconds: 10.0)
         cancelTimersAndStopListening()
-        guard !textToTranslate.isEmpty else {
+
+        guard !textToTranslate.isEmpty || audioWAV != nil else {
             beginSpecialModeListening(generation: generation)
             return
+        }
+
+        let detected = LanguageDetector.detectLanguage(in: textToTranslate)
+        let effectiveTarget: SupportedSpokenLanguage
+        if source == .auto {
+            effectiveTarget = LanguageDetector.resolveTranslationTarget(
+                detectedSource: detected,
+                configuredTarget: target
+            )
+        } else {
+            effectiveTarget = target == .auto ? .french : target
         }
 
         activeFlowTask?.cancel()
@@ -1444,14 +1665,15 @@ final class MayaAssistantController: ObservableObject {
             do {
                 let translated = try await self.aiService.translateLiveSpeech(
                     text: textToTranslate,
-                    targetLanguage: targetLanguage,
+                    audioWAVData: audioWAV,
+                    sourceLanguage: source.rawValue,
+                    targetLanguage: effectiveTarget.rawValue,
                     config: config
                 )
                 guard !Task.isCancelled, self.conversationGeneration == generation else { return }
                 self.phase = .speaking
                 self.liveTranscript = translated
-                let elevenKey = self.keychain.load(.elevenLabsAPIKey)
-                await self.speechSynthesis.speak(translated, settings: self.settings, elevenLabsAPIKey: elevenKey)
+                _ = await self.speakWithOptionalBargeIn(translated, generation: generation)
                 guard !Task.isCancelled, self.conversationGeneration == generation else { return }
                 self.beginSpecialModeListening(generation: generation)
             } catch {
@@ -1461,9 +1683,15 @@ final class MayaAssistantController: ObservableObject {
         }
     }
 
-    // MARK: - Barge-In Speech Helper & Photo Helper
+    // MARK: - Speech & Stop-Only Barge-In Helpers
 
-    private func handleStreamedSentence(_ sentence: String, elevenKey: String?, generation: UUID) async {
+    private func speakDirect(_ text: String) async {
+        let elevenKey = keychain.load(.elevenLabsAPIKey)
+        let kokoroKey = keychain.load(.kokoroAPIKey)
+        await speechSynthesis.speak(text, settings: settings, elevenLabsAPIKey: elevenKey, kokoroAPIKey: kokoroKey)
+    }
+
+    private func handleStreamedSentence(_ sentence: String, generation: UUID) async {
         guard conversationGeneration == generation, !bargeInTriggered else { return }
         if !streamedAnySentenceThisTurn {
             soundCues.stopThinkingPulse()
@@ -1472,20 +1700,23 @@ final class MayaAssistantController: ObservableObject {
         }
         streamedAnySentenceThisTurn = true
         liveTranscript = sentence
-        _ = await speakWithOptionalBargeIn(sentence, elevenKey: elevenKey, generation: generation)
+        _ = await speakWithOptionalBargeIn(sentence, generation: generation)
     }
 
-    private func speakWithOptionalBargeIn(_ text: String, elevenKey: String?, generation: UUID) async -> Bool {
+    private func speakWithOptionalBargeIn(_ text: String, generation: UUID) async -> Bool {
         bargeInTriggered = false
-        let enableBargeIn = settings.bargeInEnabled && audioRoute.isBluetooth
+        // Enabled across ALL audio routes (iPhone speaker via AEC .voiceChat, AirPods, Ray-Ban Meta).
+        // ONLY the word "stop" interrupts playback (not "Maya").
+        let enableBargeIn = settings.bargeInEnabled
 
         var bargeSessionID: UUID?
         if enableBargeIn {
             bargeSessionID = try? speechRecognition.startListening(
+                locale: Locale(identifier: "fr-FR"),
+                contextualStrings: ["stop", "Stop"],
                 onTranscript: { [weak self] sid, partial, _ in
                     guard let self, self.activeListeningSessionID == sid, self.phase == .speaking else { return }
-                    let norm = IntentClassifier.normalizeForMatching(partial)
-                    if WakeWordDetector.detect(in: partial) != nil || norm == "stop" || norm.hasSuffix(" stop") || norm == "attends" {
+                    if IntentClassifier.isStopBargeInPhrase(partial) {
                         self.bargeInTriggered = true
                         self.speechSynthesis.stop()
                     }
@@ -1497,7 +1728,7 @@ final class MayaAssistantController: ObservableObject {
             }
         }
 
-        await speechSynthesis.speak(text, settings: settings, elevenLabsAPIKey: elevenKey)
+        await speakDirect(text)
 
         if bargeSessionID != nil {
             activeListeningSessionID = nil
@@ -1516,7 +1747,7 @@ final class MayaAssistantController: ObservableObject {
         }
     }
 
-    private static func shouldUseFastStreaming(for prompt: String) -> Bool {
+    static func shouldUseFastStreaming(for prompt: String) -> Bool {
         let norm = IntentClassifier.normalizeForMatching(prompt)
         let toolKeywords = [
             "meteo", "temps", "actualite", "news", "score", "match", "prix", "horaire", "ouvert",
@@ -1525,7 +1756,10 @@ final class MayaAssistantController: ObservableObject {
             "alarme", "raccourci", "fitbit", "pas", "sommeil", "coeur", "cardiaque", "contact",
             "appelle", "sms", "message", "whatsapp", "mail", "email", "itineraire", "plans",
             "batterie", "musique", "chanson", "piste", "pause", "eau", "verre", "sport", "habitude",
-            "repas", "calorie", "voiture", "parking", "maison", "travail", "briefing"
+            "repas", "calorie", "voiture", "parking", "maison", "travail", "briefing",
+            // Real data deletion keywords MUST always go through full tool-calling agent!
+            "supprim", "effac", "retir", "enlev", "vide", "oubli", "delet", "remov", "clear", "forget",
+            "conversation", "memoire", "seance"
         ]
         return !toolKeywords.contains { norm.contains($0) }
     }
@@ -1534,11 +1768,12 @@ final class MayaAssistantController: ObservableObject {
         await toolsExecutor.execute(call)
     }
 
-    private func speakErrorAndContinue(_ message: String, generation: UUID) async {
-        phase = .speaking
+    private func speakErrorAndContinue(_ message: String, generation: UUID, silentReply: Bool = false) async {
         liveTranscript = message
-        let elevenKey = keychain.load(.elevenLabsAPIKey)
-        await speechSynthesis.speak(message, settings: settings, elevenLabsAPIKey: elevenKey)
+        if !silentReply {
+            phase = .speaking
+            await speakDirect(message)
+        }
         guard !Task.isCancelled, conversationGeneration == generation else { return }
         endConversationSilently()
     }
@@ -1549,7 +1784,6 @@ final class MayaAssistantController: ObservableObject {
         soundCues.stopThinkingPulse()
         speechSynthesis.stop()
         activeConversation = nil
-        recognizedSpeaker = nil
         specialMode = .none
         isOfflineFallbackActive = false
         activeToolLabel = nil

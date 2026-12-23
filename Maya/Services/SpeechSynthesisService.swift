@@ -37,15 +37,22 @@ struct ElevenLabsVoice: Identifiable, Hashable, Codable, Sendable {
 @MainActor
 protocol SpeechSynthesisProviding: AnyObject {
     var isUsingAppleFallbackForQuota: Bool { get }
-    func speak(_ text: String, settings: AppSettings, elevenLabsAPIKey: String?) async
+    var lastFallbackNotice: String? { get }
+    func speak(_ text: String, settings: AppSettings, elevenLabsAPIKey: String?, kokoroAPIKey: String?) async
     func stop()
     func fetchElevenLabsVoices(apiKey: String) async throws -> [ElevenLabsVoice]
+    func fetchKokoroVoices(baseURL: String, apiKey: String?) async throws -> [String]
     func resetElevenLabsQuotaCooldown()
 }
 
 extension SpeechSynthesisProviding {
     var isUsingAppleFallbackForQuota: Bool { false }
+    var lastFallbackNotice: String? { nil }
     func resetElevenLabsQuotaCooldown() {}
+    func fetchKokoroVoices(baseURL: String, apiKey: String?) async throws -> [String] { [] }
+    func speak(_ text: String, settings: AppSettings, elevenLabsAPIKey: String?) async {
+        await speak(text, settings: settings, elevenLabsAPIKey: elevenLabsAPIKey, kokoroAPIKey: nil)
+    }
 }
 
 @MainActor
@@ -59,6 +66,7 @@ final class SpeechSynthesisService: NSObject, SpeechSynthesisProviding {
 
     private var elevenLabsQuotaExhaustedUntil: Date?
     private var lastElevenLabsKeyUsed: String?
+    private(set) var lastFallbackNotice: String?
 
     var isUsingAppleFallbackForQuota: Bool {
         guard let until = elevenLabsQuotaExhaustedUntil else { return false }
@@ -150,15 +158,114 @@ final class SpeechSynthesisService: NSObject, SpeechSynthesisProviding {
         }
     }
 
+    // MARK: - Kokoro Local TTS API (OpenAI-compatible /v1/audio/speech & /v1/audio/voices)
+
+    nonisolated static func kokoroSpeechURL(from rawBaseURL: String) -> URL? {
+        var trimmed = rawBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if !trimmed.lowercased().hasPrefix("http://") && !trimmed.lowercased().hasPrefix("https://") {
+            trimmed = "http://\(trimmed)"
+        }
+        while trimmed.hasSuffix("/") {
+            trimmed.removeLast()
+        }
+        if trimmed.lowercased().hasSuffix("/v1/audio/speech") {
+            return URL(string: trimmed)
+        }
+        if trimmed.lowercased().hasSuffix("/v1") {
+            return URL(string: "\(trimmed)/audio/speech")
+        }
+        return URL(string: "\(trimmed)/v1/audio/speech")
+    }
+
+    nonisolated static func kokoroVoicesURL(from rawBaseURL: String) -> URL? {
+        var trimmed = rawBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if !trimmed.lowercased().hasPrefix("http://") && !trimmed.lowercased().hasPrefix("https://") {
+            trimmed = "http://\(trimmed)"
+        }
+        while trimmed.hasSuffix("/") {
+            trimmed.removeLast()
+        }
+        if trimmed.lowercased().hasSuffix("/v1/audio/speech") {
+            let base = String(trimmed.dropLast("/audio/speech".count))
+            return URL(string: "\(base)/audio/voices")
+        }
+        if trimmed.lowercased().hasSuffix("/v1") {
+            return URL(string: "\(trimmed)/audio/voices")
+        }
+        return URL(string: "\(trimmed)/v1/audio/voices")
+    }
+
+    func fetchKokoroVoices(baseURL: String, apiKey: String?) async throws -> [String] {
+        guard let url = Self.kokoroVoicesURL(from: baseURL) else {
+            throw NSError(
+                domain: "Kokoro",
+                code: -1,
+                userInfo: [NSLocalizedDescriptionKey: "URL Kokoro invalide (ex. http://100.xx.xx.xx:8880)."]
+            )
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 6
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let token = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines), !token.isEmpty {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+
+        let (data, response) = try await urlSession.data(for: request)
+        let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(statusCode) else {
+            throw NSError(
+                domain: "Kokoro",
+                code: statusCode,
+                userInfo: [NSLocalizedDescriptionKey: "Serveur Kokoro inaccessible (HTTP \(statusCode)). Vérifie que ton PC est allumé."]
+            )
+        }
+
+        if let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let list = dict["voices"] as? [String] {
+            return list.sorted()
+        }
+        if let directList = try? JSONSerialization.jsonObject(with: data) as? [String] {
+            return directList.sorted()
+        }
+        return ["ff_siwis"]
+    }
+
     // MARK: - Speak & Stop
 
-    func speak(_ text: String, settings: AppSettings, elevenLabsAPIKey: String?) async {
+    func speak(
+        _ text: String,
+        settings: AppSettings,
+        elevenLabsAPIKey: String?,
+        kokoroAPIKey: String? = nil
+    ) async {
         let cleaned = TextProcessing.cleanForSpeech(text)
         guard !cleaned.isEmpty else { return }
 
         stop()
+        lastFallbackNotice = nil
 
         let targetVolume: Float = settings.personalityMode == .discreet ? 0.55 : 1.0
+
+        if settings.ttsEngine == .kokoro {
+            let voice = settings.kokoroVoiceID.trimmingCharacters(in: .whitespacesAndNewlines)
+            let effectiveVoice = voice.isEmpty ? "ff_siwis" : voice
+            let played = await speakWithKokoro(
+                text: cleaned,
+                baseURL: settings.kokoroBaseURL,
+                voiceID: effectiveVoice,
+                speed: settings.kokoroSpeed,
+                apiKey: kokoroAPIKey,
+                volume: targetVolume
+            )
+            if played {
+                return
+            }
+            lastFallbackNotice = "Serveur Kokoro injoignable : repli automatique sur la voix Apple."
+        }
 
         if settings.ttsEngine == .elevenLabs,
            let apiKey = elevenLabsAPIKey?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -182,6 +289,7 @@ final class SpeechSynthesisService: NSObject, SpeechSynthesisProviding {
                 case .quotaExhausted:
                     // Immediately switch to free Apple voice for subsequent turns with zero extra latency.
                     elevenLabsQuotaExhaustedUntil = Date().addingTimeInterval(3600)
+                    lastFallbackNotice = "Crédits ElevenLabs épuisés : repli sur la voix Apple."
                 case .failed:
                     break
                 }
@@ -234,6 +342,61 @@ final class SpeechSynthesisService: NSObject, SpeechSynthesisProviding {
         case played
         case quotaExhausted
         case failed
+    }
+
+    private func speakWithKokoro(
+        text: String,
+        baseURL: String,
+        voiceID: String,
+        speed: Float,
+        apiKey: String?,
+        volume: Float
+    ) async -> Bool {
+        guard let url = Self.kokoroSpeechURL(from: baseURL) else { return false }
+
+        let clampedSpeed = Double(min(max(speed, 0.5), 2.0))
+        let payload: [String: Any] = [
+            "model": "kokoro",
+            "input": text,
+            "voice": voiceID,
+            "response_format": "mp3",
+            "speed": clampedSpeed
+        ]
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        // Fast timeout (4.5s) so Maya smoothly falls back to Apple voice when the home PC is off.
+        request.timeoutInterval = 4.5
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("audio/mpeg", forHTTPHeaderField: "Accept")
+        if let token = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines), !token.isEmpty {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+
+        do {
+            request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+            let (audioData, response) = try await urlSession.data(for: request)
+            let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard (200..<300).contains(statusCode), !audioData.isEmpty else {
+                return false
+            }
+
+            let player = try AVAudioPlayer(data: audioData)
+            player.delegate = self
+            player.volume = volume
+            player.prepareToPlay()
+            self.audioPlayer = player
+
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                self.playerContinuation = continuation
+                if !player.play() {
+                    self.resumePlayerContinuation()
+                }
+            }
+            return true
+        } catch {
+            return false
+        }
     }
 
     private func speakWithElevenLabs(text: String, voiceID: String, apiKey: String, volume: Float) async -> ElevenLabsOutcome {

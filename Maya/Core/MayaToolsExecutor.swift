@@ -31,6 +31,8 @@ final class MayaToolsExecutor: MayaToolsExecuting {
     private let audioRouteProvider: @MainActor () -> String
 
     private var modelContext: ModelContext?
+    var activeConversationIDProvider: (@MainActor () -> UUID?)?
+    var onActiveConversationDeleted: (@MainActor () -> Void)?
 
     init(
         settings: AppSettings,
@@ -267,6 +269,25 @@ final class MayaToolsExecutor: MayaToolsExecuting {
             case "search_conversation_history":
                 return searchConversationHistory(query: call.stringArg("query"))
 
+            case "delete_conversation":
+                return deleteConversation(
+                    query: call.stringArg("query"),
+                    scope: call.stringArg("scope")
+                )
+
+            case "delete_habit":
+                return deleteHabit(
+                    habitType: call.stringArg("habit_type"),
+                    scope: call.stringArg("scope"),
+                    count: call.intArg("count")
+                )
+
+            case "delete_meal":
+                return deleteMeal(
+                    query: call.stringArg("query"),
+                    scope: call.stringArg("scope")
+                )
+
             default:
                 return "Outil non reconnu : \(call.name)."
             }
@@ -479,21 +500,240 @@ final class MayaToolsExecutor: MayaToolsExecuting {
         }
 
         let allMemories = (try? context.fetch(FetchDescriptor<MayaMemory>())) ?? []
-        let matches = allMemories.filter {
-            $0.fact.localizedCaseInsensitiveContains(trimmed) ||
-            $0.speakerName.localizedCaseInsensitiveContains(trimmed)
+        let normQuery = IntentClassifier.normalizeForMatching(trimmed)
+
+        let matches: [MayaMemory]
+        if normQuery == "all" || normQuery == "tout" || normQuery == "tous" || normQuery == "toute la memoire" {
+            matches = allMemories
+        } else {
+            let direct = allMemories.filter {
+                let f = IntentClassifier.normalizeForMatching($0.fact)
+                let s = IntentClassifier.normalizeForMatching($0.speakerName)
+                let c = IntentClassifier.normalizeForMatching($0.category)
+                return f.contains(normQuery) || s.contains(normQuery) || c.contains(normQuery)
+            }
+            if !direct.isEmpty {
+                matches = direct
+            } else {
+                // Token-level fallback matching for multi-word spoken queries (ignore short stop-words).
+                let tokens = normQuery.split(separator: " ").map(String.init).filter { $0.count >= 3 }
+                matches = tokens.isEmpty ? [] : allMemories.filter { mem in
+                    let hay = IntentClassifier.normalizeForMatching("\(mem.fact) \(mem.speakerName) \(mem.category)")
+                    return tokens.allSatisfy { hay.contains($0) } || (tokens.count > 1 && tokens.filter { hay.contains($0) }.count >= max(1, tokens.count - 1))
+                }
+            }
         }
+
         guard !matches.isEmpty else {
             return "Aucun souvenir trouvé correspondant à « \(trimmed) »."
         }
 
+        let firstFact = matches[0].fact
+        let count = matches.count
         for item in matches {
             context.delete(item)
         }
         try? context.save()
-        return matches.count == 1
-            ? "Souvenir oublié : « \(matches[0].fact) »."
-            : "\(matches.count) souvenirs oubliés concernant « \(trimmed) »."
+        return count == 1
+            ? "Souvenir définitivement supprimé : « \(firstFact) »."
+            : "\(count) souvenirs définitivement supprimés de la mémoire."
+    }
+
+    private func deleteConversation(query: String, scope: String) -> String {
+        guard let context = modelContext else {
+            return "L'historique n'est pas initialisé."
+        }
+
+        let descriptor = FetchDescriptor<Conversation>(sortBy: [SortDescriptor(\.updatedAt, order: .reverse)])
+        let allConversations = (try? context.fetch(descriptor)) ?? []
+        guard !allConversations.isEmpty else {
+            return "Aucune conversation dans l'historique."
+        }
+
+        let activeID = activeConversationIDProvider?()
+        let pastConversations = allConversations.filter { $0.id != activeID }
+        let cleanScope = scope.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let cleanQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normQuery = IntentClassifier.normalizeForMatching(cleanQuery)
+
+        let toDelete: [Conversation]
+        if cleanScope == "all" || normQuery == "all" || normQuery == "tout" || normQuery == "toutes" || normQuery == "historique" {
+            toDelete = allConversations
+        } else if cleanScope == "last" || cleanQuery.isEmpty {
+            if let lastPast = pastConversations.first {
+                toDelete = [lastPast]
+            } else if let only = allConversations.first {
+                toDelete = [only]
+            } else {
+                toDelete = []
+            }
+        } else {
+            let tokens = normQuery.split(separator: " ").map(String.init).filter { $0.count >= 3 }
+            let directMatches = pastConversations.filter { conv in
+                let titleNorm = IntentClassifier.normalizeForMatching(conv.title)
+                if titleNorm.contains(normQuery) { return true }
+                return conv.sortedMessages.contains {
+                    IntentClassifier.normalizeForMatching($0.content).contains(normQuery)
+                }
+            }
+            if !directMatches.isEmpty {
+                toDelete = directMatches
+            } else if !tokens.isEmpty {
+                toDelete = pastConversations.filter { conv in
+                    let blob = IntentClassifier.normalizeForMatching(
+                        conv.title + " " + conv.sortedMessages.map(\.content).joined(separator: " ")
+                    )
+                    return tokens.allSatisfy { blob.contains($0) }
+                }
+            } else {
+                toDelete = []
+            }
+        }
+
+        guard !toDelete.isEmpty else {
+            return cleanQuery.isEmpty
+                ? "Aucune conversation à supprimer."
+                : "Aucune conversation trouvée concernant « \(cleanQuery) »."
+        }
+
+        let deletedActive = toDelete.contains { $0.id == activeID }
+        let deletedCount = toDelete.count
+        let singleTitle = toDelete.first?.title ?? ""
+
+        for conv in toDelete {
+            context.delete(conv)
+        }
+        try? context.save()
+
+        if deletedActive {
+            onActiveConversationDeleted?()
+        }
+
+        if deletedCount == 1 {
+            return "Conversation « \(singleTitle) » définitivement supprimée de l'historique."
+        }
+        return "\(deletedCount) conversations définitivement supprimées de l'historique."
+    }
+
+    private func deleteHabit(habitType: String, scope: String, count: Int?) -> String {
+        guard let context = modelContext else { return "Stockage non initialisé." }
+
+        let descriptor = FetchDescriptor<HabitEntry>(sortBy: [SortDescriptor(\.createdAt, order: .reverse)])
+        let all = (try? context.fetch(descriptor)) ?? []
+        guard !all.isEmpty else {
+            return "Aucune entrée de suivi (eau ou sport) enregistrée."
+        }
+
+        let normType = IntentClassifier.normalizeForMatching(habitType)
+        let matchesType: (HabitEntry) -> Bool = { entry in
+            if normType.isEmpty || normType == "all" || normType == "tout" || normType == "toutes" {
+                return true
+            }
+            let et = IntentClassifier.normalizeForMatching(entry.habitType)
+            if normType.contains("eau") || normType.contains("verre") || normType.contains("hydrat") {
+                return et.contains("eau") || et.contains("hydrat") || et.contains("verre")
+            }
+            if normType.contains("sport") || normType.contains("seance") || normType.contains("muscu") || normType.contains("course") || normType.contains("entrainement") {
+                return et.contains("sport") || et.contains("seance") || et.contains("muscu") || et.contains("course") || et.contains("entrainement")
+            }
+            return et.contains(normType) || normType.contains(et)
+        }
+
+        let matching = all.filter(matchesType)
+        guard !matching.isEmpty else {
+            return "Aucune entrée trouvée pour « \(habitType) »."
+        }
+
+        let cleanScope = scope.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let startOfDay = Calendar.current.startOfDay(for: Date())
+
+        if cleanScope == "all" {
+            let deletedCount = matching.count
+            for item in matching { context.delete(item) }
+            try? context.save()
+            return "\(deletedCount) entrée(s) « \(habitType) » supprimée(s) définitivement."
+        }
+
+        if cleanScope == "today" {
+            let todayItems = matching.filter { $0.createdAt >= startOfDay }
+            guard !todayItems.isEmpty else {
+                return "Aucune entrée « \(habitType) » enregistrée aujourd'hui."
+            }
+            for item in todayItems { context.delete(item) }
+            try? context.save()
+            return "\(todayItems.count) entrée(s) « \(habitType) » d'aujourd'hui supprimée(s)."
+        }
+
+        // Default scope = "last": remove `count` units (default 1) starting from the most recent entry.
+        var remainingToRemove = Double(max(1, count ?? 1))
+        var removedUnits: Double = 0
+        for item in matching {
+            guard remainingToRemove > 0 else { break }
+            if item.quantity <= remainingToRemove + 0.001 {
+                removedUnits += item.quantity
+                remainingToRemove -= item.quantity
+                context.delete(item)
+            } else {
+                item.quantity -= remainingToRemove
+                removedUnits += remainingToRemove
+                remainingToRemove = 0
+            }
+        }
+        try? context.save()
+
+        let removedInt = Int(round(removedUnits))
+        if normType.contains("eau") || normType.contains("verre") || normType.contains("hydrat") {
+            let updatedAll = (try? context.fetch(FetchDescriptor<HabitEntry>())) ?? []
+            let totalToday = updatedAll
+                .filter { $0.createdAt >= startOfDay && ($0.habitType.lowercased().contains("eau") || $0.habitType.lowercased().contains("hydrat")) }
+                .reduce(0.0) { $0 + $1.quantity }
+            return "\(removedInt) verre(s) d'eau supprimé(s). Total aujourd'hui : \(Int(round(totalToday))) / \(settings.dailyWaterGoal)."
+        }
+        return "\(removedInt) entrée(s) « \(habitType) » supprimée(s) du suivi."
+    }
+
+    private func deleteMeal(query: String, scope: String) -> String {
+        guard let context = modelContext else { return "Stockage non initialisé." }
+
+        let descriptor = FetchDescriptor<MealEntry>(sortBy: [SortDescriptor(\.createdAt, order: .reverse)])
+        let all = (try? context.fetch(descriptor)) ?? []
+        guard !all.isEmpty else {
+            return "Aucun repas enregistré."
+        }
+
+        let cleanScope = scope.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let cleanQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normQuery = IntentClassifier.normalizeForMatching(cleanQuery)
+        let startOfDay = Calendar.current.startOfDay(for: Date())
+
+        let toDelete: [MealEntry]
+        if cleanScope == "all" || normQuery == "all" || normQuery == "tout" || normQuery == "tous" {
+            toDelete = all
+        } else if cleanScope == "today" {
+            toDelete = all.filter { $0.createdAt >= startOfDay }
+        } else if cleanScope == "last" || cleanQuery.isEmpty {
+            toDelete = Array(all.prefix(1))
+        } else {
+            toDelete = all.filter {
+                IntentClassifier.normalizeForMatching($0.name).contains(normQuery) ||
+                IntentClassifier.normalizeForMatching($0.mealType).contains(normQuery) ||
+                IntentClassifier.normalizeForMatching($0.ingredientsSummary).contains(normQuery)
+            }
+        }
+
+        guard !toDelete.isEmpty else {
+            return "Aucun repas correspondant trouvé."
+        }
+
+        let firstName = toDelete[0].name
+        let count = toDelete.count
+        for meal in toDelete {
+            context.delete(meal)
+        }
+        try? context.save()
+        return count == 1
+            ? "Repas « \(firstName) » supprimé."
+            : "\(count) repas supprimés."
     }
 
     private func searchConversationHistory(query: String) -> String {

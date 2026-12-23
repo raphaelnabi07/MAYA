@@ -40,9 +40,11 @@ final class AudioSessionManager: AudioSessionManaging {
     }
 
     func configureAndActivate() throws {
+        // .voiceChat enables hardware Acoustic Echo Cancellation (AEC) so "stop"
+        // is reliably heard while Maya is speaking on iPhone speaker, AirPods or Ray-Ban Meta.
         try session.setCategory(
             .playAndRecord,
-            mode: .default,
+            mode: .voiceChat,
             options: [.allowBluetooth, .allowBluetoothA2DP, .defaultToSpeaker]
         )
         try session.setActive(true, options: [])

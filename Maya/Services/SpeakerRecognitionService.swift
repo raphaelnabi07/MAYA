@@ -8,6 +8,79 @@ import Foundation
 struct CapturedVoiceAudio: Sendable {
     let samples: [Float]
     let sampleRate: Double
+
+    /// Encodes captured mono PCM audio into a compact 16 kHz 16-bit mono WAV clip
+    /// suitable for direct multimodal speech understanding (e.g. Gemini audio translation).
+    nonisolated func makeWAVData16kHz(maxSeconds: Double = 10.0) -> Data? {
+        guard sampleRate >= 8000, !samples.isEmpty else { return nil }
+
+        let targetRate = 16000.0
+        let maxInputSamples = Int(sampleRate * maxSeconds)
+        let slice: ArraySlice<Float> = samples.count > maxInputSamples
+            ? samples[(samples.count - maxInputSamples)...]
+            : samples[...]
+
+        let resampled: [Float]
+        if abs(sampleRate - targetRate) < 100 {
+            resampled = Array(slice)
+        } else {
+            let ratio = sampleRate / targetRate
+            let outCount = max(1, Int(Double(slice.count) / ratio))
+            var out = [Float](repeating: 0, count: outCount)
+            let baseIndex = slice.startIndex
+            let lastValid = slice.count - 1
+            for i in 0..<outCount {
+                let srcPos = Double(i) * ratio
+                let idx0 = min(lastValid, Int(srcPos))
+                let idx1 = min(lastValid, idx0 + 1)
+                let frac = Float(srcPos - Double(idx0))
+                let s0 = slice[baseIndex + idx0]
+                let s1 = slice[baseIndex + idx1]
+                out[i] = s0 + (s1 - s0) * frac
+            }
+            resampled = out
+        }
+
+        // Skip near-silent buffers (< -55 dBFS RMS) so we don't upload empty noise.
+        var energy: Float = 0
+        for s in resampled { energy += s * s }
+        let rms = sqrt(energy / Float(max(1, resampled.count)))
+        guard rms > 0.0015 else { return nil }
+
+        let numChannels: UInt16 = 1
+        let bitsPerSample: UInt16 = 16
+        let sampleRateU32 = UInt32(targetRate)
+        let dataSize = UInt32(resampled.count * 2)
+        let chunkSize = 36 + dataSize
+        let byteRate = sampleRateU32 * UInt32(numChannels) * UInt32(bitsPerSample / 8)
+        let blockAlign = numChannels * (bitsPerSample / 8)
+
+        var wav = Data(capacity: 44 + Int(dataSize))
+        func appendLE<T: FixedWidthInteger>(_ val: T) {
+            var le = val.littleEndian
+            Swift.withUnsafeBytes(of: &le) { wav.append(contentsOf: $0) }
+        }
+        wav.append(contentsOf: "RIFF".utf8)
+        appendLE(chunkSize)
+        wav.append(contentsOf: "WAVE".utf8)
+        wav.append(contentsOf: "fmt ".utf8)
+        appendLE(UInt32(16))
+        appendLE(UInt16(1)) // PCM
+        appendLE(numChannels)
+        appendLE(sampleRateU32)
+        appendLE(byteRate)
+        appendLE(blockAlign)
+        appendLE(bitsPerSample)
+        wav.append(contentsOf: "data".utf8)
+        appendLE(dataSize)
+
+        for s in resampled {
+            let clamped = max(-1.0, min(1.0, s))
+            let int16Sample = Int16(clamped * 32767.0)
+            appendLE(int16Sample)
+        }
+        return wav
+    }
 }
 
 /// Lock-protected ring buffer fed directly from AVAudioEngine's real-time tap without MainActor overhead.
